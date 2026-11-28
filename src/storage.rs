@@ -67,7 +67,7 @@ impl Default for Settings {
             euronics_use_directory: true,
             euronics_stores: String::new(),
             amazon_rate_per_min: 4,
-            idealo_rate_per_min: 10,
+            idealo_rate_per_min: 4,
             mediamarkt_rate_per_min: 10,
             mydealz_rate_per_min: 6,
             price_max_age_hours: 24,

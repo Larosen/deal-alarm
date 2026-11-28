@@ -28,8 +28,41 @@ use std::time::Duration;
 
 pub const BASE: &str = "https://www.idealo.de";
 const STORE_ID: &str = "best";
-/// idealo antwortet bei zu vielen Anfragen (und auf Rechenzentrums-IPs) mit 403
-const THROTTLE_STATUS: &[u16] = &[403, 429, 503];
+/// Drosselung mit Wartezeit (429/503) – 403 ist eine Ablehnung und wird gesondert behandelt
+const THROTTLE_STATUS: &[u16] = &[429, 503];
+/// Nach einer Ablehnung (HTTP 403) so lange keine Anfragen an idealo, um eine Sperre nicht zu verlängern
+const BLOCK_PAUSE_HOURS: i64 = 3;
+
+/// Ablehnungen je idealo-Basis (Tests nutzen eigene): (abgelehnt um, Pause bis)
+static BLOCKED: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)>>> =
+    OnceLock::new();
+
+fn blocked_until(base: &str) -> Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> {
+    let map = BLOCKED.get_or_init(Default::default).lock().unwrap();
+    map.get(base).copied().filter(|(_, until)| *until > chrono::Local::now())
+}
+
+fn set_blocked(base: &str) -> chrono::DateTime<chrono::Local> {
+    let now = chrono::Local::now();
+    let until = now + chrono::Duration::hours(BLOCK_PAUSE_HOURS);
+    BLOCKED.get_or_init(Default::default).lock().unwrap().insert(base.to_string(), (now, until));
+    until
+}
+
+fn paused_error(since: chrono::DateTime<chrono::Local>, until: chrono::DateTime<chrono::Local>) -> CheckError {
+    CheckError::RateLimited(format!(
+        "idealo hat die Anfragen um {} abgelehnt (HTTP 403). Damit die Sperre nicht länger wird, fragt der Deal-Alarm \
+         idealo erst ab {} wieder an. Bleibt es dabei, idealo bei den Geräten abschalten.",
+        since.format("%H:%M"),
+        until.format("%d.%m. %H:%M")
+    ))
+}
+
+/// Titel einer HTML-Seite (für das Protokoll bei Ablehnungen)
+fn page_title(body: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    re(&R, r"(?is)<title[^>]*>(.*?)</title>").captures(body).map(|c| c[1].split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default()
+}
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("Regex"))
@@ -214,12 +247,15 @@ impl Idealo {
     }
 
     async fn fetch(&self, limiter: &AdaptiveLimiter, url: &str, query: &[(&str, &str)]) -> Result<Option<(String, String)>, CheckError> {
+        if let Some((since, until)) = blocked_until(&self.base) {
+            return Err(paused_error(since, until));
+        }
         let response = ratelimit::get(&self.client, limiter, url, query, THROTTLE_STATUS, 2, Duration::from_secs(30))
             .await
             .map_err(|_| {
                 CheckError::RateLimited(
-                    "idealo lehnt die Anfragen ab (HTTP 403/429). idealo unterscheidet offenbar zwischen Browser und \
-                     Programm; hilft ein niedrigeres Tempo nicht, idealo bei diesem Gerät abschalten."
+                    "idealo drosselt die Anfragen (HTTP 429/503) – Tempo für idealo in den Einstellungen senken, \
+                     der nächste Lauf versucht es erneut."
                         .into(),
                 )
             })?;
@@ -227,6 +263,22 @@ impl Idealo {
             return Ok(None);
         }
         let status = response.status().as_u16();
+        if status == 403 {
+            // Genau protokollieren, was zurückkommt – hilft bei der Frage, ob es Tempo oder eine Bot-Erkennung ist
+            let final_url = response.url().to_string();
+            let body = response.text().await.unwrap_or_default();
+            crate::debug::capture("idealo", &final_url, status, &body);
+            let until = set_blocked(&self.base);
+            crate::warn!(
+                "idealo: HTTP 403 für {final_url} ({} Bytes, Seitentitel „{}“) – Pause bis {}",
+                body.len(),
+                page_title(&body),
+                until.format("%d.%m. %H:%M")
+            );
+            limiter.throttled(None);
+            let (since, until) = blocked_until(&self.base).unwrap_or((chrono::Local::now(), until));
+            return Err(paused_error(since, until));
+        }
         let response = response.error_for_status()?;
         let final_url = response.url().to_string();
         let body = response.text().await?;
@@ -595,6 +647,26 @@ mod tests {
         assert_eq!(hit.confidence, Confidence::Name);
         // Ergebnis der Suche wird gemerkt
         assert!(state.meta_str("search_key").unwrap().starts_with("4548736146000|"));
+    }
+
+    #[tokio::test]
+    async fn rejection_pauses_idealo_instead_of_retrying() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let router = Router::new().route("/preisvergleich/MainSearchProductCategory.html", get(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { (axum::http::StatusCode::FORBIDDEN, Html("<html><title>idealo</title>Zugriff verweigert</html>")) }
+        }));
+        let idealo = Idealo::new(&serve(router).await, "idealo-test-403");
+        let mut reporter = crate::activity::ScanReporter::new("idealo-test", "idealo", "x", None);
+        let w = watch("", "4548736146000", "Sony WH-1000XM6");
+        let err = idealo.check(&w, &settings(), StoreState::default(), &mut reporter).await.unwrap_err();
+        assert!(matches!(&err, CheckError::RateLimited(m) if m.contains("HTTP 403") && m.contains("wieder an")), "{err:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "403 wird nicht wiederholt");
+        // weitere Geräte: keine neuen Anfragen während der Pause
+        let _ = idealo.check(&w, &settings(), StoreState::default(), &mut reporter).await.unwrap_err();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(page_title("<html><head><title> idealo \n</title>"), "idealo");
     }
 
     #[tokio::test]
