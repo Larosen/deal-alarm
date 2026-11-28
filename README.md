@@ -35,7 +35,8 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   ohne EAN nur über den Namen beobachtet werden („per Namenssuche in allen Shops beobachten“ in der Suche).
 - **idealo** (Preisvergleich): günstigstes Angebot über alle Händler (Gesamtpreis inkl. Versand), Tabelle „Alle
   Angebote“ mit allen Händlern, Tiefstpreis der letzten 3 Monate aus dem Preisverlauf; idealo-URL oder automatisch
-  über EAN/Gerätename.
+  über EAN/Gerätename. Lehnt idealo ab (HTTP 403), pausiert der Deal-Alarm idealo für 3 Stunden, statt die Sperre
+  mit weiteren Anfragen zu verlängern; Status, Größe und Titel der Antwort stehen im Protokoll.
 - **MediaMarkt** und **Saturn**: Onlinepreis, Produkt-URL oder automatisch über EAN/Gerätename (EAN wird auf der
   Produktseite geprüft). Preise je Markt bietet nur eine Schnittstelle, die ohne Anmeldung gesperrt ist.
 - **mydealz**: Stichwortsuche nach dem Gerät (Marke + Serie, z. B. „Samsung S95H“, oder eigener Suchbegriff). Es zählen

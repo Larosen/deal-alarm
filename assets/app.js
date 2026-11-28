@@ -318,9 +318,29 @@ function buildSourceFields() {
         label.append(opt.label, el);
       }
       el.dataset.option = opt.key;
+      // Entfernungsfilter und „nur lokal verfügbar“ wirken nur mit PLZ (siehe updatePlzHints)
+      if (opt.key === "max_distance" || opt.key === "include_local") {
+        el.dataset.needsPlz = "1";
+        const hint = Object.assign(document.createElement("span"), { className: "plz-hint hint hidden" });
+        hint.append("Wirkt nur mit PLZ – ");
+        const link = Object.assign(document.createElement("a"), { href: "#", textContent: "PLZ in den Einstellungen eintragen" });
+        link.addEventListener("click", (ev) => { ev.preventDefault(); watchDialog.close(); openSettings(); });
+        hint.append(link);
+        label.append(hint);
+      }
       set.append(label);
     }
     host.append(set);
+  }
+}
+
+// Ohne PLZ sind Entfernungsfilter wirkungslos: ausgrauen und erklären (Testbericht B-18)
+function updatePlzHints() {
+  const noPlz = !String((state && state.settings && state.settings.plz) || "").trim();
+  for (const el of document.querySelectorAll("[data-needs-plz]")) {
+    el.disabled = noPlz;
+    const hint = $(".plz-hint", el.closest("label"));
+    if (hint) hint.classList.toggle("hidden", !noPlz);
   }
 }
 
@@ -365,6 +385,7 @@ function openWatchDialog(w) {
   if (w) values.target_price = Number(w.target_price).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   fillForm(watchForm, values);
   fillSourceFields(w);
+  updatePlzHints();
   $("#watch-dialog-title").textContent = w ? "Gerät bearbeiten" : "Gerät hinzufügen";
   $("#watch-error").textContent = "";
   $("#article-results").classList.add("hidden");
@@ -549,7 +570,8 @@ async function showWhoami() {
   } catch (e) { out.textContent = e.message; }
 }
 
-$("#btn-settings").addEventListener("click", () => {
+$("#btn-settings").addEventListener("click", () => openSettings());
+function openSettings() {
   settingsForm.reset();
   fillForm(settingsForm, state.settings);
   $("#limiter-info").textContent = Object.entries(state.limiters || {})
@@ -560,7 +582,7 @@ $("#btn-settings").addEventListener("click", () => {
   showWhoami();
   $("#test-result").textContent = "";
   settingsDialog.showModal();
-});
+}
 
 settingsForm.addEventListener("submit", async (ev) => {
   ev.preventDefault();

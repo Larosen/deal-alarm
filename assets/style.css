@@ -156,3 +156,6 @@ fieldset.article { border-color: var(--accent); }
 .locate a { color: inherit; }
 .locate .warn { color: #b26a00; }
 .locate button { margin-left: .4em; font-size: .95em; }
+
+.plz-hint { display: block; margin-top: 2px; }
+input:disabled { opacity: .5; }
