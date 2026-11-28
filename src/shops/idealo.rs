@@ -218,8 +218,8 @@ impl Idealo {
             .await
             .map_err(|_| {
                 CheckError::RateLimited(
-                    "idealo blockiert oder drosselt die Anfragen (HTTP 403/429) – Rechenzentrums-IPs werden oft gesperrt, \
-                     am besten zuhause laufen lassen."
+                    "idealo lehnt die Anfragen ab (HTTP 403/429). idealo unterscheidet offenbar zwischen Browser und \
+                     Programm; hilft ein niedrigeres Tempo nicht, idealo bei diesem Gerät abschalten."
                         .into(),
                 )
             })?;
@@ -367,7 +367,9 @@ impl Source for Idealo {
             .ok_or_else(|| CheckError::Other("idealo-Produktseite nicht lesbar (blockiert oder Seitenaufbau geändert)".into()))?;
         let count = offer_count(&page);
         let ean = watch.ean.trim();
-        if !ean.is_empty() && !product.ean.is_empty() && !same_ean(ean, &product.ean) {
+        if watch.source("idealo").query.contains("idealo.") {
+            super::check_entered_variant(watch, "idealo", "idealo", &url, &title_from_url(&url), &product.ean)?;
+        } else if !ean.is_empty() && !product.ean.is_empty() && !same_ean(ean, &product.ean) {
             crate::info!("idealo · {}: Produkt hat EAN {}, das Gerät EAN {ean}", watch.name, product.ean);
         }
         let title = variant_name(&page, &url)

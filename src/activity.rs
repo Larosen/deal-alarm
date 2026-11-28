@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const LOG_LIMIT: usize = 500;
+const LOG_LIMIT: usize = 2000;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LogLine {
@@ -153,8 +153,23 @@ impl ScanReporter {
                 "throttled": stats.aborted,
             }),
         );
-        let due = done - self.last_count >= self.every || self.last_log.elapsed().as_secs_f64() >= self.interval;
+        // Fortschritt steht live in der Statuszeile; ins Protokoll nur grob (alle 25 %, sonst alle 2 Minuten),
+        // damit Warnungen nicht untergehen. Kleine Prüfungen (Amazon, idealo …) melden nur das Ergebnis.
+        if stats.planned <= 10 {
+            if let Some(save) = &self.on_save {
+                save(state);
+            }
+            return;
+        }
+        let step = self.every.max(stats.planned.div_ceil(4));
+        let due = done - self.last_count >= step || self.last_log.elapsed().as_secs_f64() >= self.interval.max(120.0);
         if !due && done < stats.planned {
+            // gespeichert wird trotzdem regelmäßig, damit ein Abbruch nichts verliert
+            if done - self.last_count >= self.every {
+                if let Some(save) = &self.on_save {
+                    save(state);
+                }
+            }
             return;
         }
         self.last_log = Instant::now();
@@ -186,18 +201,21 @@ mod tests {
         let mut reporter = ScanReporter::new("testshop", "TestShop", "Gerät", Some(Box::new(move |_| *counter.lock().unwrap() += 1)))
             .with_cadence(2, 3600.0);
         let state = StoreState::default();
-        let mut stats = Stats { planned: 5, ..Default::default() };
+        let mut stats = Stats { planned: 40, ..Default::default() };
         stats.checked = 1;
         reporter.report(&stats, &state, None);
         assert_eq!(*saved.lock().unwrap(), 0);
         stats.checked = 2;
         let best = Offer { total_price: 99.0, store_name: Some("Hamburg".into()), ..Default::default() };
         reporter.report(&stats, &state, Some(&best));
-        assert_eq!(*saved.lock().unwrap(), 1);
+        assert_eq!(*saved.lock().unwrap(), 1, "gespeichert wird alle 2");
         let progress = progress("testshop").unwrap();
         assert_eq!(progress["done"], 2);
         assert_eq!(progress["best_store"], "Hamburg");
-        assert!(recent(0, 500).iter().any(|l| l.message.contains("2/5 Filialen") && l.message.contains("99,00 €")));
+        assert!(!recent(0, 2000).iter().any(|l| l.message.contains("2/40 Filialen")), "ins Protokoll erst bei 25 %");
+        stats.checked = 10;
+        reporter.report(&stats, &state, Some(&best));
+        assert!(recent(0, 2000).iter().any(|l| l.message.contains("10/40 Filialen") && l.message.contains("99,00 €")));
         clear_progress("testshop");
         assert!(super::progress("testshop").is_none());
     }

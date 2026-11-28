@@ -44,7 +44,8 @@ body {
   position: sticky; top: 0; z-index: 2;
 }
 .brand { font-weight: 700; font-size: 1.1em; }
-.status { color: var(--muted); font-size: .9em; }
+/* einzeilig mit Abschneiden: sonst ändert die Kopfzeile ihre Höhe und die Buttons verspringen */
+.status { color: var(--muted); font-size: .9em; flex: 1 1 240px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--deal); margin-right: 6px; animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { opacity: .3; } }
 .actions { display: flex; gap: 8px; }

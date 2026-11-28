@@ -114,9 +114,33 @@ async fn basic_auth(State(state): State<AppState>, request: Request, next: Next)
     (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"Deal-Alarm\"")], "Anmeldung erforderlich").into_response()
 }
 
+/// Schutz vor CSRF: Schreibende Anfragen, die ein Browser von einer fremden Website aus schickt, werden
+/// abgewiesen (`Sec-Fetch-Site: cross-site`). Außerdem muss ein Inhalt als JSON gekennzeichnet sein – ein
+/// fremdes Formular kann nur `text/plain` & Co. senden, ohne vorher um Erlaubnis zu fragen.
+async fn same_site_writes(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    if !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS) {
+        let headers = request.headers();
+        if headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("cross-site") {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "Anfrage von einer fremden Website abgelehnt"}))).into_response();
+        }
+        let has_body = headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or(headers.contains_key(header::TRANSFER_ENCODING), |n| n > 0);
+        let is_json = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().starts_with("application/json"));
+        if has_body && !is_json {
+            return (StatusCode::UNSUPPORTED_MEDIA_TYPE, Json(json!({"error": "Bitte Daten als JSON senden (Content-Type: application/json)"}))).into_response();
+        }
+    }
+    next.run(request).await
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(|| async { Json(json!({"ok": true})) }))
+        .route("/api/version", get(|| async { Json(crate::util::build_info()) }))
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
@@ -133,6 +157,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/article/resolve", get(resolve_article))
         .route("/api/article/locate", get(locate_article))
         .route("/api/whoami", get(whoami))
+        .layer(middleware::from_fn(same_site_writes))
         .layer(middleware::from_fn_with_state(state.clone(), basic_auth))
         // äußerste Schicht: Die Besucher-IP steht allen weiteren Schichten zur Verfügung
         .layer(middleware::from_fn_with_state(state.clone(), client_ip))
@@ -157,8 +182,19 @@ fn number_of(value: &Value) -> Result<f64, ()> {
     match value {
         Value::Number(n) => n.as_f64().ok_or(()),
         Value::String(s) => {
-            let s = s.trim().replace(',', ".");
-            if s.is_empty() { Ok(0.0) } else { s.parse().map_err(|_| ()) }
+            let s: String = s.trim().trim_end_matches('€').trim().chars().filter(|c| !c.is_whitespace()).collect();
+            if s.is_empty() {
+                return Ok(0.0);
+            }
+            // Deutsche Schreibweise: „1.299,50“, „1299,50“, „1.299“; englisch „1299.50“
+            let normalized = if s.contains(',') {
+                s.replace('.', "").replace(',', ".")
+            } else if s.matches('.').count() > 1 || s.split('.').nth(1).is_some_and(|d| d.len() == 3) {
+                s.replace('.', "") // Tausenderpunkt(e)
+            } else {
+                s
+            };
+            normalized.parse().map_err(|_| ())
         }
         Value::Bool(b) => Ok(*b as u8 as f64),
         Value::Null => Ok(0.0),
@@ -227,7 +263,10 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
         watch.enabled = truthy(v);
     }
     if let Some(v) = body.get("target_price") {
-        watch.target_price = number_of(v).map_err(|_| ApiError::bad("Ungültiger Wert für target_price"))?;
+        watch.target_price = number_of(v).map_err(|_| ApiError::bad("Bitte einen gültigen Wunschpreis eingeben, z. B. 199,00"))?;
+        if watch.target_price < 0.0 {
+            return Err(ApiError::bad("Der Wunschpreis muss größer als 0 sein"));
+        }
     }
     for (id, values) in body.get("sources").and_then(Value::as_object).into_iter().flatten() {
         let Some(source) = shops::get(id) else { continue };
@@ -237,6 +276,10 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
         }
         if let Some(v) = values.get("query") {
             cfg.query = text_of(v);
+        }
+        // „Als …-Produkt übernehmen“ bei abweichender EAN: diese Angabe gilt als bestätigte Händler-Variante
+        if values.get("confirmed").is_some_and(truthy) {
+            cfg.confirmed = cfg.query.clone();
         }
         for def in source.options() {
             if let Some(v) = values.get("options").and_then(|o| o.get(def.key)) {
@@ -265,6 +308,7 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
         data["settings"]["ntfy_token"] = json!(TOKEN_MASK);
     }
     data["scheduler"]["running"] = json!(app.engine.is_running());
+    data["build"] = crate::util::build_info();
     data["activity"] = app.engine.status();
     data["limiters"] = json!(ratelimit::snapshots());
     for watch in data["watches"].as_array_mut().into_iter().flatten() {
@@ -379,7 +423,7 @@ async fn check_now(State(app): State<AppState>, request: Request) -> Result<(Sta
 
 async fn logs(Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let after = q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0);
-    Ok(Json(json!(activity::recent(after, 200))))
+    Ok(Json(json!(activity::recent(after, 2000))))
 }
 
 async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Response> {
@@ -498,9 +542,14 @@ async fn locate_article(State(app): State<AppState>, Query(q): Query<HashMap<Str
         return Err(ApiError::bad("Bitte EAN oder Gerätenamen angeben"));
     }
     let skip: Vec<String> = get("skip").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    // `only=<quelle>`: nur diese Quelle (die Oberfläche fragt jede Quelle einzeln und zeigt den Fortschritt)
+    let only = get("only");
     let watch = Watch { name, ean, ..Default::default() };
     let settings = app.storage.get_settings();
-    let jobs = shops::all().iter().filter(|s| s.id() != "mydealz" && !skip.iter().any(|x| x == s.id())).map(|source| {
+    let jobs = shops::all()
+        .iter()
+        .filter(|s| s.id() != "mydealz" && !skip.iter().any(|x| x == s.id()) && (only.is_empty() || s.id() == only))
+        .map(|source| {
         let (source, watch, settings) = (source.clone(), watch.clone(), settings.clone());
         async move {
             let result = tokio::time::timeout(LOCATE_TIMEOUT, source.locate(&watch, &settings))
@@ -525,7 +574,7 @@ async fn locate_article(State(app): State<AppState>, Query(q): Query<HashMap<Str
 }
 
 /// Höchstdauer der Suche je Quelle (Amazon ist bewusst langsam).
-const LOCATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const LOCATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[cfg(test)]
 mod tests {
@@ -634,7 +683,12 @@ mod tests {
         assert_eq!(status, 404);
         let (status, bad) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"target_price": "abc"})), None).await;
         assert_eq!(status, 400);
-        assert!(bad["error"].as_str().unwrap().contains("target_price"));
+        assert!(bad["error"].as_str().unwrap().contains("Wunschpreis"));
+        for (input, expected) in [("1.299,50", 1299.5), ("1299,50", 1299.5), ("1.299", 1299.0), ("1299.50", 1299.5), ("299,90 €", 299.9)] {
+            assert_eq!(number_of(&json!(input)), Ok(expected), "{input}");
+        }
+        let (status, bad) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"target_price": "-5"})), None).await;
+        assert_eq!((status.as_u16(), bad["error"].as_str().unwrap()), (400, "Der Wunschpreis muss größer als 0 sein"));
 
         let (_, deleted) = call(&h.app, "DELETE", &format!("/api/watches/{id}"), None, None).await;
         assert_eq!(deleted["ok"], true);
@@ -731,6 +785,29 @@ mod tests {
         let (status, err) = call(&h.app, "GET", "/api/article/resolve?q=https%3A%2F%2Fwww.amazon.de%2Fgp%2Fhelp", None, None).await;
         assert_eq!(status, 400);
         assert!(err["error"].as_str().unwrap().contains("ASIN"));
+    }
+
+    #[tokio::test]
+    async fn rejects_cross_site_and_non_json_writes() {
+        let h = harness(None);
+        let send = |headers: Vec<(&'static str, &'static str)>, body: &'static str| {
+            let app = h.app.clone();
+            async move {
+                let mut request = HttpRequest::builder().method("POST").uri("/api/check").header("content-length", body.len().to_string());
+                for (k, v) in headers {
+                    request = request.header(k, v);
+                }
+                app.oneshot(request.body(Body::from(body)).unwrap()).await.unwrap().status()
+            }
+        };
+        // Formular einer fremden Seite: text/plain
+        assert_eq!(send(vec![("content-type", "text/plain")], "{}").await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        // fremde Website (Browser kennzeichnet das)
+        assert_eq!(send(vec![("content-type", "application/json"), ("sec-fetch-site", "cross-site")], "{}").await, StatusCode::FORBIDDEN);
+        // eigene Oberfläche
+        assert!(send(vec![("content-type", "application/json"), ("sec-fetch-site", "same-origin")], "{}").await.is_success());
+        // ohne Inhalt (z. B. curl) weiterhin erlaubt
+        assert!(send(vec![], "").await.is_success());
     }
 
     #[test]

@@ -40,7 +40,8 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   Produktseite geprüft). Preise je Markt bietet nur eine Schnittstelle, die ohne Anmeldung gesperrt ist.
 - **mydealz**: Stichwortsuche nach dem Gerät (Marke + Serie, z. B. „Samsung S95H“, oder eigener Suchbegriff). Es zählen
   nur aktuelle, nicht abgelaufene Deals, deren Titel zum Gerät passt (Modell-/Serienbezeichnung, keine andere
-  Bildschirmgröße); optional mit Mindest-Temperatur. Tabelle „Alle Deals“.
+  Bildschirmgröße). Auslands-Deals, Mehrfachpackungen und Sammeldeals zählen nicht, Deals mit Bedingungen (Cashback,
+  Finanzierung, Gutschein) nur auf Wunsch. Optional mit Mindest-Temperatur. Tabelle „Alle Deals“.
   Hinweis: mydealz schließt die Suchseite (`/search`) in seiner robots.txt für automatische Abrufe aus. Der
   Deal-Alarm sucht deshalb höchstens einmal pro Stunde und Gerät; wer das nicht möchte, schaltet mydealz pro Gerät ab.
 - Bei bestehenden Geräten werden idealo, MediaMarkt, Saturn und mydealz beim ersten Start einmalig eingeschaltet.
@@ -56,10 +57,16 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - **Ein Link, alle Shops:** Beim Anlegen sucht der Deal-Alarm das Gerät gleichzeitig in allen Shops und zeigt, was er
   gefunden hat – ✔ bei gleicher EAN bzw. passender Modellnummer (wird fest zugeordnet), ⚠ bei einem ähnlichen Gerät
   (Händler-Variante, z. B. Samsung S93 statt S94), das man mit einem Klick übernehmen kann.
+- **Händler-Varianten nur nach Bestätigung:** Gehört eine eingetragene Produkt-URL zu einer anderen EAN als das Gerät
+  (z. B. Samsung S93 statt S94), gibt es dort keinen Preis, keinen DEAL und keinen Alarm, bis man sie auf der Karte mit
+  „Als …-Produkt übernehmen“ bestätigt. Automatisch gefundene Zuordnungen werden nicht als Produkt-URL gespeichert,
+  sondern bei jeder Prüfung neu gesucht und über die EAN abgesichert.
 - **Neu suchen nach einer Woche:** Per Suche gefundene Zuordnungen werden wöchentlich erneuert, damit neue Angebote
   gefunden werden. Eingetragene Produkt-URLs bleiben fest.
 - **Störungsmeldung:** Schlagen bei einem Shop 3 Prüfungen in Folge fehl (Seite nicht lesbar – meist ein geänderter
   Seitenaufbau), kommt einmalig eine ntfy-Nachricht. Drosselungen und „nicht gefunden“ zählen nicht.
+- **Programmstand** in der Kopfzeile (Version und Git-Commit) und unter `/api/version`
+- Schreibende Anfragen von fremden Websites werden abgewiesen (Schutz vor CSRF)
 - Optionaler Passwortschutz (HTTP Basic Auth) über `UI_PASSWORD`, mit Sperre nach wiederholten Fehlversuchen
   (10 innerhalb von 15 Minuten sperren die IP für 15 Minuten)
 - **Protokoll und Fortschritt:** Jeder Shop hat eine eigene Warteschlange – expert wartet nicht auf den

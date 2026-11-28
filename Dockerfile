@@ -10,6 +10,10 @@ COPY assets ./assets
 # Zeitstempel erneuern: Die kopierten Quellen sind älter als der Platzhalter-Build oben, Cargo hielte ihn
 # sonst für aktuell und ins Image käme das leere Programm. Der --version-Aufruf bricht den Build ab, falls das
 # je wieder passiert.
+# Programmstand für die Anzeige in der Oberfläche (der Workflow übergibt den Commit)
+ARG GIT_SHA=""
+ARG BUILD_DATE=""
+ENV GIT_SHA=$GIT_SHA BUILD_DATE=$BUILD_DATE
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release \
     && ./target/release/deal-alarm --version | grep -q "^deal-alarm "
@@ -18,7 +22,7 @@ RUN touch src/main.rs src/lib.rs \
 FROM debian:bookworm-slim
 
 LABEL org.opencontainers.image.title="Deal-Alarm" \
-      org.opencontainers.image.description="Dealalarm für expert, Euronics & Amazon: Preise prüfen, Benachrichtigung per ntfy" \
+      org.opencontainers.image.description="Dealalarm für expert, Euronics, Amazon, MediaMarkt, Saturn, idealo & mydealz: Preise prüfen, Benachrichtigung per ntfy" \
       org.opencontainers.image.source="https://github.com/Larosen/deal-alarm"
 
 ENV DATA_DIR=/data \

@@ -117,14 +117,77 @@ pub fn deal_matches(wanted: &str, title: &str) -> bool {
     w.is_empty() || t.is_empty() || w.iter().any(|s| t.contains(s))
 }
 
+/// Warum ein Deal nicht zählt, obwohl der Titel das Gerät nennt (Testbericht B-09):
+/// Auslands-Deal, Mehrfachpackung oder Sammeldeal ohne konkreten Bezug zum Gerät.
+pub fn deal_rejection(wanted: &str, title: &str, merchant: &str) -> Option<&'static str> {
+    let t = format!(" {} ", title.to_lowercase());
+    let m = merchant.to_lowercase();
+    let foreign = ["[schweiz]", "(ch)", "[ch]", "[at]", "(at)", "österreich", "schweiz"].iter().any(|k| t.contains(k) || m.contains(k))
+        || m.ends_with(".ch")
+        || m.ends_with(".at");
+    if foreign {
+        return Some("Auslands-Deal");
+    }
+    static MULTI: OnceLock<Regex> = OnceLock::new();
+    let multi = MULTI.get_or_init(|| Regex::new(r"(?i)\b(?:[2-9]\s*(?:x|paar|stück|stk\.?)\s|[2-9]er[\s-]|doppelpack|zweierpack)").unwrap());
+    if multi.is_match(&t) && !multi.is_match(&format!(" {wanted} ")) {
+        return Some("Mehrfachpackung");
+    }
+    let collection = [" angebote", "black week", "black friday", " sale", " deals", "aktion"].iter().any(|k| t.contains(k));
+    if collection && name_match(wanted, title) < NAME_MATCH_MIN {
+        return Some("Sammeldeal");
+    }
+    None
+}
+
+/// Deal mit Bedingungen (Cashback, Finanzierung, Gutschein, Inzahlungnahme) – der Preis gilt nicht für jeden.
+pub fn is_conditional(title: &str) -> bool {
+    let t = title.to_lowercase();
+    ["(cb)", "cashback", "finanzierung", "gutschein", "effektiv", "shoop", "an-/verkauf", "inzahlungnahme", "eintausch", "trade-in", "mit vertrag"]
+        .iter()
+        .any(|k| t.contains(k))
+}
+
+/// Wörter, die nicht in den Suchbegriff gehören (Notizen im Gerätenamen)
+const NAME_NOISE: &[&str] = &["test", "produkttest", "bitte", "löschen", "loeschen", "neu", "alt"];
+
+/// Titel eines anderen Shops, dessen Zuordnung über die EAN bestätigt ist (saubere Herstellerbezeichnung).
+pub fn confirmed_title(watch: &Watch) -> Option<String> {
+    if watch.ean.trim().is_empty() {
+        return None;
+    }
+    ["expert", "mediamarkt", "saturn", "idealo", "euronics"].iter().find_map(|shop| {
+        let r = watch.results.get(*shop)?;
+        (r.error.is_none() && !r.title.is_empty() && super::euronics::same_ean(&r.ean, &watch.ean)).then(|| r.title.clone())
+    })
+}
+
 /// Suchbegriff: Marke + Serien-/Modellbezeichnungen (mydealz-Titel enthalten selten die volle Modellnummer).
+/// Bevorzugt aus einem über die EAN bestätigten Shop-Titel, sonst aus dem Gerätenamen.
+pub fn search_term_for(watch: &Watch) -> String {
+    if let Some(title) = confirmed_title(watch) {
+        let term = search_term(&title);
+        if !model_tokens(&term).is_empty() {
+            return term;
+        }
+    }
+    search_term(&watch.name)
+}
+
 pub fn search_term(name: &str) -> String {
+    let cleaned: Vec<&str> = name.split_whitespace().filter(|w| !NAME_NOISE.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str())).collect();
+    let name = cleaned.join(" ");
+    let name = name.as_str();
     let brand = name.split_whitespace().next().unwrap_or("");
-    // Schreibweise aus dem Namen behalten („S95H“)
-    let short: Vec<String> = model_tokens(name).into_iter().filter(|m| m.len() <= 6).collect();
+    // Modellwörter in Original-Schreibweise („S95H“, „WH-1000XM6“); lange Modellnummern mit Länderkürzel
+    // (GQ65S95HFTXZG) stehen in Deal-Titeln selten und bleiben draußen
     let models: Vec<String> = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| short.contains(&w.to_lowercase()))
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| {
+            let alnum: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
+            alnum.len() >= 3 && alnum.len() <= 10 && alnum.chars().any(|c| c.is_ascii_digit()) && alnum.chars().any(|c| c.is_alphabetic())
+        })
         .map(str::to_string)
         .take(2)
         .collect();
@@ -187,12 +250,13 @@ impl Source for Mydealz {
         "Suchbegriff für mydealz (leer = aus dem Gerätenamen, z. B. „Samsung S95H“)"
     }
     fn query_placeholder(&self) -> &'static str {
-        "Samsung S95H"
+        "leer = Marke + Serie, z. B. „Sony XM6“"
     }
     fn options(&self) -> Vec<OptionDef> {
         vec![
             OptionDef::number("max_age_days", "Nur Deals der letzten … Tage", 14.0),
             OptionDef::number("min_temperature", "Mindest-Temperatur (°)", 0.0),
+            OptionDef::bool("include_conditional", "Auch Deals mit Bedingungen (Cashback, Finanzierung, Gutschein)", false),
         ]
     }
 
@@ -216,7 +280,10 @@ impl Source for Mydealz {
         progress: &mut crate::activity::ScanReporter,
     ) -> Result<(ShopResult, StoreState), CheckError> {
         let cfg = watch.source("mydealz");
-        let term = if cfg.query.trim().is_empty() { search_term(&watch.name) } else { cfg.query.trim().to_string() };
+        let term = if cfg.query.trim().is_empty() { search_term_for(watch) } else { cfg.query.trim().to_string() };
+        let include_conditional = cfg.opt_bool("include_conditional", false);
+        // Abgleich mit Gerätename und – falls vorhanden – mit dem bestätigten Shop-Titel
+        let names: Vec<String> = std::iter::once(watch.name.clone()).chain(confirmed_title(watch)).collect();
         let limiter = self.limiter(settings);
         limiter.start_scan();
         // Höchstens eine Suche je Gerät und Stunde (mydealz schließt /search in der robots.txt aus) –
@@ -237,7 +304,9 @@ impl Source for Mydealz {
             .iter()
             .filter(|d| !d.expired && d.price.is_some())
             .filter(|d| d.published == 0 || (now - d.published) as f64 <= max_age * 86400.0)
-            .filter(|d| deal_matches(&watch.name, &d.title))
+            .filter(|d| names.iter().any(|n| deal_matches(n, &d.title)))
+            .filter(|d| names.iter().all(|n| deal_rejection(n, &d.title, &d.merchant).is_some()) == false)
+            .filter(|d| include_conditional || !is_conditional(&d.title))
             .collect();
         crate::info!("mydealz · {}: Suche „{term}“ – {} Deals, {} passend", watch.name, deals.len(), matching.len());
 
@@ -274,8 +343,8 @@ impl Source for Mydealz {
                 b.availability.clone().unwrap_or_default(),
                 if offers.len() > 1 { format!(" · {} passende Deals", offers.len()) } else { String::new() }
             ),
-            None if deals.is_empty() => format!("Keine Deals zu „{term}“"),
-            None => format!("{} Deals zu „{term}“, keiner passt zum Gerät", deals.len()),
+            None if deals.is_empty() => format!("Kein passender Deal (keine Deals zu „{term}“)"),
+            None => format!("Kein passender Deal ({} Deals zu „{term}“ gefunden)", deals.len()),
         };
         if let Some(b) = &best {
             crate::info!("mydealz · {}: günstigster passender Deal {}", watch.name, format_price(b.price));
@@ -326,6 +395,23 @@ mod tests {
         assert_eq!(search_term(TV), "Samsung S95H");
         assert_eq!(search_term("Apple AirPods Pro 3"), "Apple AirPods Pro 3");
         assert_eq!(sizes("Samsung 65\" S95H und GQ55S95H, 77 Zoll"), vec![55, 65, 77]);
+    }
+
+    #[test]
+    fn rejects_foreign_multipack_collection_and_conditional_deals() {
+        let pods = "Apple AirPods Pro 3";
+        // Testbericht B-09 (echte Titel)
+        assert_eq!(deal_rejection(pods, "[Schweiz] 2 PAAR Apple AirPods Pro 3", "Media Markt Schweiz (CH)"), Some("Auslands-Deal"));
+        assert_eq!(deal_rejection(pods, "2x Apple AirPods Pro 3 für 330€", "Otto"), Some("Mehrfachpackung"));
+        assert_eq!(deal_rejection(pods, "MediaMarkt Black Week 2026 – Apple und Dyson Angebote", "MediaMarkt"), Some("Sammeldeal"));
+        assert_eq!(deal_rejection(pods, "Apple AirPods Pro 3 für 179€", "Amazon"), None);
+        assert!(is_conditional("(CB) Mactrade / Apple Airpos Pro 3 fur 149 Eur mit Finanzierung"));
+        assert!(!is_conditional("Apple AirPods Pro 3 für 179€"));
+        // Suchbegriff ohne Notizen aus dem Gerätenamen
+        assert_eq!(search_term("TEST Produkttest Sony XM6 (bitte löschen)"), "Sony XM6");
+        let mut w = Watch { name: "TEST Kopfhörer".into(), ean: "4548736162617".into(), ..Default::default() };
+        w.results.insert("expert".into(), crate::model::ShopResult { title: "Sony WH-1000XM6 schwarz".into(), ean: "4548736162617".into(), ..Default::default() });
+        assert_eq!(search_term_for(&w), "Sony WH-1000XM6");
     }
 
     #[test]

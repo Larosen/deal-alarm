@@ -39,7 +39,7 @@ async fn shutdown_signal() {
 #[tokio::main]
 async fn main() {
     if std::env::args().any(|a| a == "--version") {
-        println!("deal-alarm {}", env!("CARGO_PKG_VERSION"));
+        println!("deal-alarm {}", deal_alarm::util::version_label());
         return;
     }
     if std::env::args().any(|a| a == "--healthcheck") {
@@ -91,7 +91,7 @@ async fn main() {
     if deal_alarm::debug::enabled() {
         warn!("Diagnosemodus (DEBUG_CAPTURE) aktiv: Shop-Antworten werden unter {}/debug gespeichert", data_dir.display());
     }
-    info!("Deal-Alarm {} läuft auf http://{host}:{port}", env!("CARGO_PKG_VERSION"));
+    info!("Deal-Alarm {} läuft auf http://{host}:{port}", deal_alarm::util::version_label());
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
     if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await {
         warn!("Server beendet: {error}");

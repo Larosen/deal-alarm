@@ -501,8 +501,8 @@ impl Euronics {
             .await
             .map_err(|_| {
                 FetchError::RateLimited(format!(
-                    "{host} blockiert oder drosselt die Anfragen (HTTP 403/429). \
-                     Rechenzentrums-IPs werden oft komplett gesperrt – am besten zuhause laufen lassen."
+                    "{host} drosselt die Anfragen (HTTP 403/429) – Tempo für Euronics in den Einstellungen senken \
+                     (Standard 6 pro Minute), der nächste Lauf macht weiter."
                 ))
             })?;
         if allow_missing && matches!(response.status().as_u16(), 404 | 410) {
@@ -696,9 +696,7 @@ impl Euronics {
                     _ => (String::new(), title_from_path(&path)),
                 },
             };
-            if !ean.is_empty() && !gtin.is_empty() && !same_ean(&gtin, &ean) {
-                crate::info!("Euronics-URL hat EAN {gtin}, das Gerät EAN {ean} (Händler-Variante) – geprüft wird die eingetragene URL");
-            }
+            super::check_entered_variant(watch, "euronics", "Euronics", &format!("{BASE}/{path}"), &title, &gtin)?;
             return Ok(Resolved { path, gtin, title, confidence: Confidence::Ean });
         }
         let term = if query.is_empty() { ean.clone() } else { query.clone() };
@@ -972,8 +970,7 @@ impl Source for Euronics {
         };
         if stats.checked == 0 && stats.planned > 0 && stats.aborted {
             return Err(CheckError::RateLimited(
-                "Euronics blockiert oder drosselt die Anfragen (HTTP 403/429) – \
-                 Rechenzentrums-IPs werden oft komplett gesperrt, am besten zuhause laufen lassen."
+                "Euronics drosselt die Anfragen (HTTP 403/429) – Tempo in den Einstellungen senken (Standard 6 pro Minute)."
                     .into(),
             ));
         }
@@ -1167,6 +1164,7 @@ mod tests {
         watch.sources.insert("euronics".into(), SourceConfig {
             enabled: true, query: query.into(),
             options: json!({"all_stores": false}).as_object().unwrap().clone(),
+            ..Default::default()
         });
         watch
     }
@@ -1279,6 +1277,30 @@ mod tests {
         let w = Watch { name: TV_NAME.into(), ..Default::default() };
         let r = euronics.resolve(&w, &settings(), &[], &StoreState::default()).await.unwrap();
         assert_eq!(r.path, TV_PATH);
+    }
+
+    #[tokio::test]
+    async fn entered_url_of_other_device_gives_no_price_until_confirmed() {
+        // Testbericht B-01: S94H-Gerät, eingetragen ist eine Euronics-URL mit anderer gtin
+        let euronics = Euronics::new(&serve(tv_router(false)).await, "t9-");
+        let mut reporter = crate::activity::ScanReporter::new("euronics-test", "Euronics", "Gerät", None);
+        let url = format!("https://www.euronics.de/{TV_PATH}");
+        let mut watch = online_only_watch(&url, "8806099106294");
+        match euronics.check(&watch, &settings(), StoreState::default(), &mut reporter).await {
+            Err(CheckError::Lookup { message, suggestion: Some(s) }) => {
+                assert!(message.contains("anderen Gerät") && message.contains(TV_EAN), "{message}");
+                assert!(s.url.ends_with(TV_PATH));
+            }
+            other => panic!("{other:?}"),
+        }
+        // als Händler-Variante bestätigt -> wird geprüft
+        watch.sources.get_mut("euronics").unwrap().confirmed = url.clone();
+        let (result, _) = euronics.check(&watch, &settings(), StoreState::default(), &mut reporter).await.unwrap();
+        assert_eq!(result.price, Some(1799.0));
+        // andere URL eingetragen -> Bestätigung gilt nicht mehr
+        watch.sources.get_mut("euronics").unwrap().query = format!("{url}?x=1#y");
+        watch.sources.get_mut("euronics").unwrap().confirmed = "https://www.euronics.de/anderes".into();
+        assert!(matches!(euronics.check(&watch, &settings(), StoreState::default(), &mut reporter).await, Err(CheckError::Lookup { .. })));
     }
 
     #[tokio::test]

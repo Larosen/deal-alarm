@@ -82,6 +82,16 @@ pub struct SourceConfig {
     pub enabled: bool,
     pub query: String,
     pub options: Map<String, Value>,
+    /// Vom Nutzer bestätigte Produkt-Angabe, obwohl ihre EAN nicht zum Gerät passt (Händler-Variante).
+    /// Gilt nur, solange sie gleich `query` ist.
+    pub confirmed: String,
+}
+
+impl SourceConfig {
+    /// Hat der Nutzer die eingetragene Produkt-Angabe als Händler-Variante bestätigt?
+    pub fn variant_confirmed(&self) -> bool {
+        !self.query.trim().is_empty() && self.confirmed.trim() == self.query.trim()
+    }
 }
 
 impl SourceConfig {

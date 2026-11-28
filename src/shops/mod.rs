@@ -78,6 +78,26 @@ pub struct Hit {
     pub source: String,
 }
 
+/// Prüft eine vom Nutzer eingetragene Produkt-Angabe gegen die EAN des Geräts.
+///
+/// Gehört sie zu einer anderen EAN und hat der Nutzer das nicht als Händler-Variante bestätigt,
+/// gibt es keinen Preis (also weder DEAL noch Alarm), sondern einen Vorschlag zum Bestätigen.
+pub fn check_entered_variant(watch: &Watch, shop: &str, label: &str, url: &str, title: &str, found_ean: &str) -> Result<(), crate::model::CheckError> {
+    let ean = watch.ean.trim();
+    let found = found_ean.trim();
+    if ean.is_empty() || found.is_empty() || euronics::same_ean(ean, found) || watch.source(shop).variant_confirmed() {
+        return Ok(());
+    }
+    Err(crate::model::CheckError::Lookup {
+        message: format!(
+            "Die eingetragene {label}-URL gehört zu einem anderen Gerät („{}“, EAN {found} statt {ean}). Falls es dasselbe \
+             Gerät ist (Händler-Variante), bitte bestätigen – bis dahin gibt es hier keinen Preis und keinen Alarm.",
+            if title.is_empty() { "?" } else { title }
+        ),
+        suggestion: Some(crate::model::Suggestion { url: url.to_string(), title: title.to_string() }),
+    })
+}
+
 /// Per Suche gefundene Zuordnungen werden nach dieser Zeit erneut gesucht (neue/bessere Angebote).
 /// Eingetragene URLs gelten unbegrenzt.
 pub const REDISCOVER_HOURS: f64 = 7.0 * 24.0;
