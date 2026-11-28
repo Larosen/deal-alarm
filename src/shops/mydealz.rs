@@ -305,7 +305,7 @@ impl Source for Mydealz {
             .filter(|d| !d.expired && d.price.is_some())
             .filter(|d| d.published == 0 || (now - d.published) as f64 <= max_age * 86400.0)
             .filter(|d| names.iter().any(|n| deal_matches(n, &d.title)))
-            .filter(|d| names.iter().all(|n| deal_rejection(n, &d.title, &d.merchant).is_some()) == false)
+            .filter(|d| !names.iter().all(|n| deal_rejection(n, &d.title, &d.merchant).is_some()))
             .filter(|d| include_conditional || !is_conditional(&d.title))
             .collect();
         crate::info!("mydealz · {}: Suche „{term}“ – {} Deals, {} passend", watch.name, deals.len(), matching.len());
