@@ -2,6 +2,22 @@
 
 use chrono::{DateTime, Local, SecondsFormat};
 
+/// Programmstand: Version, Git-Commit und Build-Zeit (beim Docker-Build per `GIT_SHA`/`BUILD_DATE` eingebettet).
+pub fn build_info() -> serde_json::Value {
+    let commit = option_env!("GIT_SHA").filter(|s| !s.is_empty()).map(|s| s.chars().take(7).collect::<String>()).unwrap_or_else(|| "dev".into());
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": commit,
+        "built": option_env!("BUILD_DATE").unwrap_or(""),
+    })
+}
+
+/// „0.2.0 (abc1234)“
+pub fn version_label() -> String {
+    let info = build_info();
+    format!("{} ({})", info["version"].as_str().unwrap_or(""), info["commit"].as_str().unwrap_or(""))
+}
+
 pub fn now_iso() -> String {
     Local::now().to_rfc3339_opts(SecondsFormat::Secs, false)
 }

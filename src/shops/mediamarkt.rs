@@ -156,7 +156,7 @@ impl MediaSaturn {
         }
         if status == 403 {
             return Err(CheckError::RateLimited(format!(
-                "{label} blockiert die Anfragen (HTTP 403) – Rechenzentrums-IPs werden oft gesperrt, am besten zuhause laufen lassen."
+                "{label} lehnt die Anfragen ab (HTTP 403) – Tempo in den Einstellungen senken, der nächste Lauf versucht es erneut."
             )));
         }
         let response = response.error_for_status()?;
@@ -315,6 +315,9 @@ impl Source for MediaSaturn {
         let page = self.fetch(&limiter, &url, &[]).await?.ok_or_else(|| CheckError::lookup(format!("{label}-Produktseite gibt es nicht mehr ({url})")))?;
         let product = parse_product(&page)
             .ok_or_else(|| CheckError::Other(format!("{label}-Produktseite nicht lesbar (blockiert oder Seitenaufbau geändert)")))?;
+        if watch.source(self.id).query.contains(self.host) {
+            super::check_entered_variant(watch, self.id, label, &url, &product.name, &product.gtin)?;
+        }
         let offer = product.price.filter(|_| product.available).map(|price| Offer {
             price,
             shipping: None,

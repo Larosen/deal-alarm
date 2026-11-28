@@ -163,7 +163,8 @@ pub fn best_name_match<'a>(wanted: &str, titles: impl IntoIterator<Item = &'a st
 }
 
 /// Suchbegriffe für die Namenssuche eines Geräts: der Gerätename und – falls abweichend – der von
-/// einem anderen Shop erkannte Produkttitel (ohne den Shop `exclude`).
+/// einem anderen Shop erkannte Produkttitel (ohne den Shop `exclude`). Fremde Titel zählen nur, wenn
+/// deren Zuordnung über die EAN bestätigt ist – sonst würde ein falsch zugeordnetes Gerät weitergereicht.
 pub fn name_terms(watch: &crate::storage::Watch, exclude: &str) -> Vec<String> {
     let mut terms: Vec<String> = vec![];
     let mut push = |t: &str| {
@@ -174,7 +175,8 @@ pub fn name_terms(watch: &crate::storage::Watch, exclude: &str) -> Vec<String> {
     };
     push(&watch.name);
     for (shop, result) in &watch.results {
-        if shop != exclude && result.error.is_none() && !result.title.is_empty() {
+        let confirmed = !watch.ean.trim().is_empty() && super::euronics::same_ean(&result.ean, &watch.ean);
+        if shop != exclude && result.error.is_none() && !result.title.is_empty() && confirmed {
             push(&result.title);
         }
     }
@@ -206,6 +208,15 @@ mod name_tests {
         assert_eq!(name_match(wanted, "Samsung GQ55S95HFTXZG S95H"), 0.0); // 55 statt 65 Zoll
         assert_eq!(name_match(wanted, "Samsung GQ65S90H (65 Zoll)"), 0.0);
         assert_eq!(name_match(wanted, "Samsung OLED S95H 4K 65 Zoll (163 cm), UHD Fernseher"), 0.0); // ohne Modellnummer: nicht sicher
+    }
+
+    #[test]
+    fn only_ean_confirmed_titles_are_passed_on() {
+        use crate::model::ShopResult;
+        let mut w = crate::storage::Watch { name: "Samsung GQ65S94HAEXZG".into(), ean: "8806099106294".into(), ..Default::default() };
+        w.results.insert("euronics".into(), ShopResult { title: "GQ65S93DAT 163 cm OLED".into(), ean: "4065327906011".into(), ..Default::default() });
+        w.results.insert("expert".into(), ShopResult { title: "GQ65S94HAEXZG S94H Vision AI".into(), ean: "8806099106294".into(), ..Default::default() });
+        assert_eq!(name_terms(&w, "amazon"), ["Samsung GQ65S94HAEXZG", "GQ65S94HAEXZG S94H Vision AI"]);
     }
 
     #[test]

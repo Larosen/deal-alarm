@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">🔔 Deal-Alarm <span class="muted" id="brand-sources">expert, Euronics &amp; Amazon</span></div>
+  <div class="brand">🔔 Deal-Alarm <span class="muted" id="brand-sources"></span> <span class="muted small" id="brand-version" title="Programmstand"></span></div>
   <div class="status" id="status">…</div>
   <div class="actions">
     <button id="btn-check-all" class="primary">Alle jetzt prüfen</button>
@@ -33,7 +33,7 @@
     <input type="hidden" name="id">
     <fieldset class="article">
       <legend>Artikel</legend>
-      <label>Suchbegriff, EAN oder Produkt-URL von expert, Euronics, media@home oder Amazon
+      <label>Suchbegriff, EAN oder Produkt-URL von expert, Euronics, media@home, Amazon, MediaMarkt, Saturn oder idealo
         <div class="search-row">
           <input id="article-query" placeholder="z. B. AirPods Pro 3 – oder eine Produkt-URL einfügen">
           <button type="button" id="btn-article-search" class="primary">Suchen</button>
@@ -151,7 +151,7 @@
     <label class="inline small"><input type="checkbox" id="stores-only-match" checked> Nur Angebote, die zu den Filtern passen</label>
     <div class="table-wrap">
       <table class="stores">
-        <thead><tr><th>#</th><th id="stores-head-name">Filiale</th><th class="num">Preis</th><th class="num">Versand</th><th class="num">Gesamt</th><th>Bestand</th><th>geprüft</th></tr></thead>
+        <thead><tr><th>#</th><th id="stores-head-name">Filiale</th><th class="num">Preis</th><th class="num">Versand</th><th class="num">Gesamt</th><th id="stores-head-extra">Bestand</th><th>geprüft</th></tr></thead>
         <tbody id="stores-body"></tbody>
       </table>
     </div>
@@ -164,6 +164,7 @@
   <div class="dialog-body">
     <h2>Protokoll</h2>
     <p class="hint">Was der Deal-Alarm gerade tut – aktualisiert sich alle 3 Sekunden. Dieselben Zeilen stehen im Docker-Log (Unraid: „Logs“).</p>
+    <label class="inline"><input type="checkbox" id="log-warn-only"> Nur Warnungen und Fehler</label>
     <div id="log-lines" class="log-box"></div>
     <div class="dialog-actions"><button type="button" data-close>Schließen</button></div>
   </div>

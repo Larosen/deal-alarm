@@ -43,10 +43,10 @@ pub const AOD_PATH: &str = "/gp/product/ajax/aodAjaxMain/";
 pub const KINDS: &[(&str, &str)] = &[
     ("new", "Neuware (verkauft von Amazon)"),
     ("new_marketplace", "Neuware (Drittanbieter)"),
-    ("warehouse_like_new", "Amazon Warehouse – Wie neu"),
-    ("warehouse_very_good", "Amazon Warehouse – Sehr gut"),
-    ("warehouse_good", "Amazon Warehouse – Gut"),
-    ("warehouse_acceptable", "Amazon Warehouse – Akzeptabel"),
+    ("warehouse_like_new", "Amazon Retourenkauf – Wie neu"),
+    ("warehouse_very_good", "Amazon Retourenkauf – Sehr gut"),
+    ("warehouse_good", "Amazon Retourenkauf – Gut"),
+    ("warehouse_acceptable", "Amazon Retourenkauf – Akzeptabel"),
 ];
 
 /// Zustand -> Rang (höher = besser)
@@ -155,7 +155,6 @@ pub fn parse_offers(page: &str) -> Vec<ParsedOffer> {
     let offer_sel = sel("#aod-pinned-offer, #aod-offer");
     let heading_sel = sel("#aod-offer-heading");
     let sold_by_sel = sel("#aod-offer-soldBy");
-    let sold_by_link_sel = sel("#aod-offer-soldBy a");
     let pinned_sel = sel("#aod-pinned-offer");
     let mut offers = vec![];
     for el in doc.select(&offer_sel) {
@@ -166,23 +165,48 @@ pub fn parse_offers(page: &str) -> Vec<ParsedOffer> {
         // Das angeheftete Angebot (Buy Box) hat keine Zustandszeile und ist Neuware
         let Some(condition) = (if heading.is_empty() && is_pinned { Some("new") } else { condition_key(&heading) }) else { continue };
         // Verkäufername sauber aus dem Link („Best of Electronic“), sonst die ganze Zeile
-        let seller = el
-            .select(&sold_by_link_sel)
-            .map(text_of)
-            .find(|t| !t.is_empty())
-            .or_else(|| el.select(&sold_by_sel).next().map(text_of).map(|t| t.trim_start_matches("Verkäufer").trim().to_string()))
-            .unwrap_or_default();
+        let seller = el.select(&sold_by_sel).next().map(|e| seller_name(&text_of(e))).unwrap_or_default();
         let seller_lc = seller.to_lowercase();
-        let warehouse = seller_lc.contains("warehouse") || seller_lc.contains("amazon resale");
+        let warehouse = is_warehouse(&seller_lc);
         offers.push(ParsedOffer { price, shipping: offer_shipping(el), condition, seller, warehouse });
     }
     offers
 }
 
+/// Verkäufername aus der Zeile `#aod-offer-soldBy`, z. B. „Verkäufer Amazon Rücknahmerichtlinien“ → „Amazon“,
+/// „Verkäufer Best of Electronic Die Verkäuferbewertung liegt bei …“ → „Best of Electronic“.
+/// (Bei Amazon selbst ist der Name reiner Text; der einzige Link dort heißt „Rücknahmerichtlinien“.)
+pub fn seller_name(line: &str) -> String {
+    let mut text = line.trim();
+    for prefix in ["Verkäufer:", "Verkäufer", "Verkauft von:", "Verkauft von", "Sold by"] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            text = rest;
+            break;
+        }
+    }
+    let mut text = text.to_string();
+    for cut in ["Die Verkäuferbewertung", "Verkäuferbewertung", "Rücknahmerichtlinien", "Rückgaberichtlinien", "Return policy"] {
+        if let Some(i) = text.find(cut) {
+            text.truncate(i);
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Gebrauchtware von Amazon selbst: „Amazon Retourenkauf“ (früher „Amazon Warehouse“ bzw. „Amazon Resale“).
+fn is_warehouse(seller_lc: &str) -> bool {
+    seller_lc.contains("retourenkauf") || seller_lc.contains("warehouse") || seller_lc.contains("amazon resale")
+}
+
+/// Verkauft von Amazon Deutschland? („Amazon UK“ & Co. zählen als Drittanbieter – Auslandsversand.)
+fn is_amazon_de(seller_lc: &str) -> bool {
+    matches!(seller_lc, "amazon" | "amazon.de") || seller_lc.starts_with("amazon eu")
+}
+
 /// Kennung der Angebotsart, zu der ein Angebot gehört (None = zählt nicht: Gebrauchtware von Drittanbietern).
 fn kind_of(offer: &ParsedOffer) -> Option<String> {
     if offer.condition == "new" {
-        let amazon = offer.seller.to_lowercase().contains("amazon") && !offer.warehouse;
+        let amazon = is_amazon_de(&offer.seller.to_lowercase()) && !offer.warehouse;
         // Ohne Verkäuferangabe (Buy Box ohne Zeile) gilt Neuware als von Amazon
         Some(if amazon || offer.seller.is_empty() { "new" } else { "new_marketplace" }.into())
     } else if offer.warehouse {
@@ -227,6 +251,8 @@ pub fn extract_asin(input: &str) -> Option<String> {
 fn is_blocked(page: &str) -> bool {
     let lower = page.to_lowercase();
     lower.contains("validatecaptcha")
+        // JS-Prüfseite (HTTP 200, ~2,3 KB) statt Suchergebnis, Testbericht B-05
+        || lower.contains("triggerinterstitialchallenge")
         || lower.contains("geben sie die angezeigten zeichen")
         || lower.contains("type the characters you see")
         || lower.contains("api-services-support@amazon")
@@ -269,12 +295,27 @@ fn pick_ean_result(results: &[SearchResult], name: &str) -> Option<String> {
 /// (`#prodDetails`, `#detailBullets_feature_div` – dort steht z. B. „Hersteller-Modellnummer GQ65S95HFT“).
 /// Eine EAN zeigt Amazon auf der Produktseite nicht.
 pub fn product_identity_text(page: &str) -> String {
+    // Nur Titel und die Zeilen mit Modellangaben – der Lieferumfang („Stromkabel, Ständer“) würde sonst
+    // als Zubehör gewertet (Testbericht B-04)
     let doc = Html::parse_document(page);
-    ["#productTitle", "#prodDetails", "#detailBullets_feature_div", "#productDetails_techSpec_section_1"]
-        .iter()
-        .filter_map(|s| doc.select(&sel(s)).next().map(text_of))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut parts: Vec<String> = doc.select(&sel("#productTitle")).map(text_of).collect();
+    let is_model_row = |label: &str| {
+        let l = label.to_lowercase();
+        l.contains("modell") || l.contains("teilenummer") || l.contains("model")
+    };
+    for row in doc.select(&sel("#prodDetails tr, #productDetails_techSpec_section_1 tr, #productDetails_detailBullets_sections1 tr")) {
+        let label = row.select(&sel("th")).next().map(text_of).unwrap_or_default();
+        if is_model_row(&label) {
+            parts.push(row.select(&sel("td")).map(text_of).collect::<Vec<_>>().join(" "));
+        }
+    }
+    for item in doc.select(&sel("#detailBullets_feature_div li")) {
+        let text = text_of(item);
+        if is_model_row(text.split(':').next().unwrap_or("")) {
+            parts.push(text);
+        }
+    }
+    parts.join(" ")
 }
 
 /// Bester zum Namen passender Treffer (gesponserte zählen nur, wenn sonst keiner passt).
@@ -334,8 +375,8 @@ impl Amazon {
     async fn fetch(&self, limiter: &AdaptiveLimiter, url: &str, query: &[(&str, &str)]) -> Result<Option<(String, String)>, CheckError> {
         let blocked = || {
             CheckError::RateLimited(
-                "Amazon blockiert die Anfragen (Captcha/HTTP 503). Tempo senken, später erneut versuchen – \
-                 Rechenzentrums-IPs werden oft gesperrt, am besten zuhause laufen lassen."
+                "Amazon blockiert die Anfragen (Captcha/Prüfseite/HTTP 503) – Tempo in den Einstellungen senken, \
+                 der nächste Lauf versucht es erneut."
                     .into(),
             )
         };
@@ -360,6 +401,11 @@ impl Amazon {
     async fn search(&self, limiter: &AdaptiveLimiter, term: &str) -> Result<Vec<SearchResult>, CheckError> {
         let url = format!("{}/s", self.base);
         let (page, _) = self.fetch(limiter, &url, &[("k", term)]).await?.ok_or_else(|| CheckError::lookup("Amazon-Suche nicht erreichbar"))?;
+        // Winzige Seite ohne Treffer und ohne „Keine Ergebnisse“: das ist eine Sperr-/Prüfseite, kein leeres Ergebnis
+        if page.len() < 10_000 && !page.contains("s-search-result") && !page.to_lowercase().contains("keine ergebnisse") {
+            limiter.throttled(None);
+            return Err(CheckError::RateLimited("Amazon zeigt eine Prüfseite statt der Suche – später erneut versuchen.".into()));
+        }
         Ok(parse_search(&page))
     }
 
@@ -460,10 +506,10 @@ impl Source for Amazon {
         vec![
             OptionDef::bool("include_new", "Neuware von Amazon berücksichtigen", true),
             OptionDef::bool("include_marketplace", "Auch Neuware von Drittanbietern", false),
-            OptionDef::bool("include_warehouse", "Amazon Warehouse (Gebrauchtware) berücksichtigen", true),
+            OptionDef::bool("include_warehouse", "Amazon Retourenkauf / Warehouse (Gebrauchtware) berücksichtigen", true),
             OptionDef::select(
                 "warehouse_min_condition",
-                "Warehouse: mindestens Zustand",
+                "Retourenkauf: mindestens Zustand",
                 "good",
                 vec![("like_new", "Wie neu"), ("very_good", "Sehr gut"), ("good", "Gut"), ("acceptable", "Akzeptabel")],
             ),
@@ -695,7 +741,7 @@ mod tests {
 
     fn watch(options: serde_json::Value, query: &str, ean: &str) -> Watch {
         let mut watch = Watch { name: "Kopfhörer".into(), target_price: 300.0, ean: ean.into(), ..Default::default() };
-        watch.sources.insert("amazon".into(), SourceConfig { enabled: true, query: query.into(), options: options.as_object().unwrap().clone() });
+        watch.sources.insert("amazon".into(), SourceConfig { enabled: true, query: query.into(), options: options.as_object().unwrap().clone(), ..Default::default() });
         watch
     }
 
@@ -732,7 +778,7 @@ mod tests {
         let w = watch(json!({}), "https://www.amazon.de/dp/B0DEMO1234", "");
         let (result, state) = amazon.check(&w, &settings(), StoreState::default(), &mut reporter).await.unwrap();
         assert_eq!(result.price, Some(279.0));
-        assert!(result.detail.contains("Amazon Warehouse – Gut"), "{}", result.detail);
+        assert!(result.detail.contains("Amazon Retourenkauf – Gut"), "{}", result.detail);
         assert!(result.url.ends_with("?aod=1"));
         assert_eq!(result.title, "Sony WH-1000XM6 Kopfhörer");
         assert_eq!(state.stores.len(), 6);
@@ -818,10 +864,44 @@ mod tests {
     }
 
     #[test]
+    fn reads_seller_names_like_on_amazon() {
+        // Testbericht B-02/B-03 (Angebotsliste der AirPods Pro 3, 28.11.2026)
+        assert_eq!(seller_name("Verkäufer Amazon Rücknahmerichtlinien"), "Amazon");
+        assert_eq!(seller_name("Verkäufer Amazon Retourenkauf Rücknahmerichtlinien"), "Amazon Retourenkauf");
+        assert_eq!(seller_name("Verkäufer Amazon UK Rücknahmerichtlinien"), "Amazon UK");
+        assert_eq!(seller_name("Verkäufer Best of Electronic Die Verkäuferbewertung liegt bei 4.5 von 5 Sternen"), "Best of Electronic");
+        fn offer(heading: &str, price: &str, seller_html: &str) -> String {
+            format!(r#"<div id="aod-offer"><div id="aod-offer-heading"><h5>{heading}</h5></div>
+                <span class="apex-pricetopay-accessibility-label">{price}</span><div id="aod-offer-soldBy">{seller_html}</div></div>"#)
+        }
+        let page = format!(
+            "<html>{}{}{}{}</html>",
+            r#"<div id="aod-pinned-offer"><div id="aod-offer-heading"><h5>Neu</h5></div><span class="apex-pricetopay-accessibility-label">179,00 €</span>
+               <div id="aod-offer-soldBy">Verkäufer Amazon <a href="/gp/help/x">Rücknahmerichtlinien</a></div></div>"#,
+            offer("Gebraucht - Gut", "161,49 €", r#"Verkäufer <a href="/gp/aag/main?seller=A1">Amazon Retourenkauf</a> <a href="/gp/help">Rücknahmerichtlinien</a>"#),
+            offer("Gebraucht - Sehr gut", "163,19 €", r#"Verkäufer <a>Amazon Retourenkauf</a> <a>Rücknahmerichtlinien</a>"#),
+            offer("Neu", "197,53 €", r#"Verkäufer <a>Amazon UK</a> <a>Rücknahmerichtlinien</a>"#),
+        );
+        let best: HashMap<_, _> = best_per_kind(&parse_offers(&page)).into_iter().collect();
+        assert_eq!(best["new"].as_ref().map(|o| (o.price, o.seller.as_str())), Some((179.0, "Amazon")));
+        assert_eq!(best["new_marketplace"].as_ref().map(|o| (o.price, o.seller.as_str())), Some((197.53, "Amazon UK")));
+        assert_eq!(best["warehouse_good"].as_ref().map(|o| o.price), Some(161.49));
+        assert_eq!(best["warehouse_very_good"].as_ref().map(|o| o.price), Some(163.19));
+    }
+
+    #[test]
+    fn small_challenge_page_counts_as_blocked() {
+        let page = r#"<html><head><script>function triggerInterstitialChallenge(){ var xhr = new XMLHttpRequest(); }</script></head></html>"#;
+        assert!(is_blocked(page));
+    }
+
+    #[test]
     fn product_details_confirm_ean_hit() {
         let page = r#"<span id="productTitle">Samsung OLED S95H 4K 65 Zoll (163 cm), UHD Fernseher</span>
-            <table id="prodDetails"><tr><th>Modellname</th><td>GQ65S95HFT</td></tr><tr><th>Hersteller-Modellnummer</th><td>GQ65S95HFT</td></tr></table>"#;
+            <table id="prodDetails"><tr><th>Modellname</th><td>GQ65S95HFT</td></tr><tr><th>Hersteller-Modellnummer</th><td>GQ65S95HFT</td></tr>
+            <tr><th>Im Lieferumfang enthaltene Komponenten</th><td>Stromkabel, Ständer</td></tr></table>"#;
         let text = product_identity_text(page);
+        assert!(!text.contains("Ständer"), "Lieferumfang gehört nicht zum Abgleich: {text}");
         assert!(name_match("Samsung GQ65S95HFTXZG S95H Vision AI Smart TV (2026) OLED, 65\"", &text) >= NAME_MATCH_MIN);
         assert_eq!(name_match("Samsung GQ55S95HFTXZG S95H", &text), 0.0);
     }
@@ -852,7 +932,7 @@ mod tests {
                         result_html("B0WRONG000", "Sony WH-1000XM4", false),
                         result_html("B0DEMO1234", "Sony WH-1000XM6 Kabellose Kopfhörer, Schwarz", false)
                     ),
-                    _ => String::new(),
+                    _ => "<html>Keine Ergebnisse für deine Suche</html>".to_string(),
                 })
             }));
         let amazon = Amazon::new(&serve(router).await, "amazon-test-7");

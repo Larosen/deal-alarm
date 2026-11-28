@@ -28,10 +28,17 @@ async function load() {
     buildSourceFields();
   }
   state = await api("GET", "/api/state");
+  if (state.build) {
+    const b = state.build;
+    $("#brand-version").textContent = `v${b.version} · ${b.commit}`;
+    $("#brand-version").title = `Programmstand ${b.version}, Commit ${b.commit}${b.built ? `, gebaut ${b.built}` : ""}`;
+  }
   render();
   clearTimeout(pollTimer);
   pollTimer = setTimeout(load, state.scheduler.running ? 3000 : 30000);
 }
+
+const cardCache = new Map(); // Geräte-ID -> {key, el}
 
 function render() {
   const sch = state.scheduler;
@@ -52,8 +59,21 @@ function render() {
     status.textContent = `Letzte Prüfung: ${when(sch.last_end)} · ${next}`;
   }
 
+  status.title = status.textContent;
+  // Karten nur neu aufbauen, wenn sich ihr Inhalt geändert hat (Auswahl, Fokus und Hover bleiben erhalten)
   const list = $("#watches");
-  list.replaceChildren(...state.watches.map(renderWatch));
+  const cards = state.watches.map((w) => {
+    const acts = Object.entries(state.activity || {}).filter(([, a]) => a.current === w.id || a.queue.includes(w.id))
+      .map(([shop, a]) => [shop, a.current === w.id ? a.progress : null, a.queue.indexOf(w.id)]);
+    const key = JSON.stringify([w, acts]);
+    const cached = cardCache.get(w.id);
+    if (cached && cached.key === key) return cached.el;
+    const el = renderWatch(w);
+    cardCache.set(w.id, { key, el });
+    return el;
+  });
+  for (const id of [...cardCache.keys()]) if (!state.watches.some((w) => w.id === id)) cardCache.delete(id);
+  if (cards.length !== list.children.length || cards.some((el, i) => list.children[i] !== el)) list.replaceChildren(...cards);
   $("#empty").classList.toggle("hidden", state.watches.length > 0);
 }
 
@@ -92,7 +112,7 @@ function renderWatch(w) {
         el.classList.add("err");
         detail = r.error;
       } else {
-        price = r.available ? euro(r.price) : "nicht verfügbar";
+        price = r.available ? euro(r.price) : shop === "mydealz" ? "kein passender Deal" : "nicht verfügbar";
         detail = r.detail || "";
         if (r.is_deal) { el.classList.add("deal"); anyDeal = true; }
       }
@@ -131,7 +151,8 @@ function renderWatch(w) {
       btn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         try {
-          await api("PUT", `/api/watches/${w.id}`, { sources: { [shop]: { query: r.suggestion.url } } });
+          // Übernehmen = bestätigte Händler-Variante (auch wenn die EAN abweicht)
+          await api("PUT", `/api/watches/${w.id}`, { sources: { [shop]: { query: r.suggestion.url, confirmed: true } } });
           await api("POST", "/api/check", { watch_id: w.id });
           await load();
         } catch (e) { alert(e.message); }
@@ -143,7 +164,7 @@ function renderWatch(w) {
       const sc = r.scan;
       const scanEl = $(".shop-scan", el);
       const info = document.createElement("span");
-      info.textContent = `${shop === "amazon" ? "Angebotsarten" : shop === "idealo" ? "Händler" : shop === "mydealz" ? "Deals" : "Filialen"}: ${sc.checked}/${sc.planned} in diesem Lauf · ${sc.known}/${sc.total} bekannt`
+      info.textContent = OFFER_SHOPS[shop] ? `${sc.offers} ${OFFER_SHOPS[shop].unit} ausgewertet` : `Filialen: ${sc.checked}/${sc.planned} in diesem Lauf · ${sc.known}/${sc.total} bekannt`
         + (sc.aborted ? " · gedrosselt, Fortsetzung im nächsten Lauf" : "");
       const btn = document.createElement("button");
       btn.className = "linklike";
@@ -163,7 +184,11 @@ function renderWatch(w) {
       if (action === "edit") openWatchDialog(w);
       if (action === "delete" && confirm(`„${w.name}“ wirklich löschen?`)) await api("DELETE", `/api/watches/${w.id}`);
       if (action === "toggle") await api("PUT", `/api/watches/${w.id}`, { enabled: !w.enabled });
-      if (action === "check") await api("POST", "/api/check", { watch_id: w.id });
+      if (action === "check") {
+        ev.target.disabled = true;
+        ev.target.textContent = "Wird geprüft …";
+        await api("POST", "/api/check", { watch_id: w.id });
+      }
       if (action !== "edit") await load();
     } catch (e) { alert(e.message); }
   });
@@ -174,10 +199,20 @@ function renderWatch(w) {
 const storesDialog = $("#stores-dialog");
 let storesData = null;
 
+// Quellen ohne Filialen: Wortwahl für Dialog und Karte
+const OFFER_SHOPS = {
+  amazon: { title: "bestes Angebot je Angebotsart", name: "Angebotsart", unit: "Angebotsarten" },
+  idealo: { title: "Händler laut idealo", name: "Händler", unit: "Händler" },
+  mydealz: { title: "passende Deals", name: "Deal", unit: "Deals" },
+};
+let storesShop = null;
+
 async function openStores(w, shop) {
-  const amazon = shop === "amazon" || shop === "idealo" || shop === "mydealz";
-  $("#stores-title").textContent = `${w.name} – ${SHOP_LABELS[shop]}: ${amazon ? "alle Angebote" : "Preise aller Filialen"}`;
-  $("#stores-head-name").textContent = amazon ? "Angebot" : "Filiale";
+  const offers = OFFER_SHOPS[shop];
+  $("#stores-title").textContent = `${w.name} – ${SHOP_LABELS[shop]}: ${offers ? offers.title : "Preise aller Filialen"}`;
+  $("#stores-head-name").textContent = offers ? offers.name : "Filiale";
+  $("#stores-head-extra").textContent = offers ? "Details" : "Bestand";
+  storesShop = shop;
   $("#stores-body").innerHTML = '<tr><td colspan="7">Lade …</td></tr>';
   storesDialog.showModal();
   try {
@@ -191,7 +226,8 @@ function renderStores() {
   const rows = storesData.stores.filter((r) => !onlyMatch || r.matches_filter);
   const prices = storesData.stores.map((r) => r.total_price);
   const min = prices.length ? Math.min(...prices) : null, max = prices.length ? Math.max(...prices) : null;
-  $("#stores-summary").textContent = `${storesData.stores.length} ${storesData.label === "Amazon" ? "Angebotsarten" : "Filialen"} mit Angebot (Spanne ${euro(min)} – ${euro(max)}), `
+  const unit = (OFFER_SHOPS[storesShop] || {}).unit || "Filialen";
+  $("#stores-summary").textContent = `${storesData.stores.length} ${unit} mit Angebot (Spanne ${euro(min)} – ${euro(max)}), `
     + `${storesData.unavailable} ohne Angebot · Wunschpreis ${euro(storesData.target_price)}`;
   const body = $("#stores-body");
   body.replaceChildren();
@@ -200,8 +236,10 @@ function renderStores() {
     if (r.total_price <= storesData.target_price) tr.classList.add("deal");
     if (!r.matches_filter) tr.classList.add("nomatch");
     if (r.stale) tr.classList.add("stale");
-    const stock = [r.online_stock > 0 ? `online ${r.online_stock}` : "", r.store_stock > 0 ? `Markt ${r.store_stock}` : ""]
-      .filter(Boolean).join(", ") || r.availability || "–";
+    // Bei Angeboten (Amazon, idealo, mydealz) stehen hier Verkäufer bzw. Deal-Infos – ohne die Angebotsart doppelt
+    const details = (r.availability || "").startsWith(`${r.store_name} · `) ? r.availability.slice(r.store_name.length + 3) : r.availability;
+    const stock = OFFER_SHOPS[storesShop] ? (details || "–")
+      : [r.online_stock > 0 ? `online ${r.online_stock}` : "", r.store_stock > 0 ? `Markt ${r.store_stock}` : ""].filter(Boolean).join(", ") || r.availability || "–";
     const name = r.distance_km != null ? `${r.store_name} · ${r.distance_km} km` : r.store_name;
     const cells = [String(i + 1), name, euro(r.price), euro(r.shipping), euro(r.total_price), stock, when(r.checked)];
     cells.forEach((text, idx) => {
@@ -301,6 +339,9 @@ function fillSourceFields(w) {
   }
 }
 
+// Im Anlege-Dialog per „übernehmen“ bestätigte Händler-Varianten: {Quelle: URL}
+let confirmedVariants = {};
+
 function readSourceFields() {
   const out = {};
   for (const src of SOURCES) {
@@ -310,7 +351,10 @@ function readSourceFields() {
       const el = $(`[data-option="${opt.key}"]`, set);
       options[opt.key] = opt.kind === "bool" ? el.checked : el.value;
     }
-    out[src.id] = { enabled: $('[data-field="enabled"]', set).checked, query: $('[data-field="query"]', set).value, options };
+    const query = $('[data-field="query"]', set).value;
+    out[src.id] = { enabled: $('[data-field="enabled"]', set).checked, query, options };
+    // Im Dialog übernommene Händler-Variante: als bestätigt speichern, solange die URL unverändert ist
+    if (query && confirmedVariants[src.id] === query) out[src.id].confirmed = true;
   }
   return out;
 }
@@ -318,7 +362,7 @@ function readSourceFields() {
 function openWatchDialog(w) {
   watchForm.reset();
   const values = { ...WATCH_DEFAULTS, ...(w || {}) };
-  if (w) values.target_price = String(w.target_price).replace(".", ",");
+  if (w) values.target_price = Number(w.target_price).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   fillForm(watchForm, values);
   fillSourceFields(w);
   $("#watch-dialog-title").textContent = w ? "Gerät bearbeiten" : "Gerät hinzufügen";
@@ -328,6 +372,7 @@ function openWatchDialog(w) {
   $("#article-status").textContent = "";
   $("#article-locate").classList.add("hidden");
   locateRun++;
+  confirmedVariants = {};
   watchDialog.showModal();
 }
 
@@ -336,6 +381,10 @@ watchForm.addEventListener("submit", async (ev) => {
   const values = { ...readForm(watchForm), sources: readSourceFields() };
   const id = values.id;
   delete values.id;
+  // Dasselbe Gerät (gleiche EAN) schon in der Watchlist? Doppelt prüfen kostet die doppelten Anfragen.
+  const ean = String(values.ean || "").trim().replace(/^0+/, "");
+  const twin = ean && state.watches.find((w) => w.id !== id && String(w.ean || "").trim().replace(/^0+/, "") === ean);
+  if (twin && !confirm(`Dieses Gerät wird bereits überwacht („${twin.name}“, Wunschpreis ${euro(twin.target_price)}). Trotzdem speichern?`)) return;
   try {
     if (id) await api("PUT", `/api/watches/${id}`, values);
     else await api("POST", "/api/watches", values);
@@ -370,6 +419,7 @@ function applyArticle(article) {
 // Sichere Treffer (gleiche EAN bzw. Modellnummer) werden als feste Zuordnung eingetragen,
 // ähnliche Geräte (Händler-Varianten) nur nach Bestätigung.
 let locateRun = 0;
+let locateAbort = null;
 const CONFIDENCE_TEXT = { ean: "gleiche EAN", name: "Name und Modellnummer passen" };
 async function locateOthers(article) {
   const list = $("#article-locate");
@@ -384,24 +434,29 @@ async function locateOthers(article) {
   }
   list.replaceChildren();
   list.classList.remove("hidden");
-  const li = document.createElement("li");
-  li.textContent = `Suche in ${pending.map((s) => s.label).join(", ")} …`;
-  list.append(li);
-  let res;
-  try {
-    const params = new URLSearchParams({ ean: article.ean || "", name: name || "", skip: skip.join(",") });
-    res = await api("GET", `/api/article/locate?${params}`);
-  } catch (e) {
-    li.textContent = `Suche in den anderen Shops fehlgeschlagen: ${e.message}`;
-    return;
-  }
-  if (run !== locateRun) return; // inzwischen anderer Artikel gewählt
-  list.replaceChildren();
-  for (const src of pending) {
+  locateAbort?.abort();
+  locateAbort = new AbortController();
+  const signal = locateAbort.signal;
+  // Je Shop eine eigene Anfrage – jede Zeile zeigt ihren eigenen Stand
+  await Promise.all(pending.map(async (src) => {
     const row = document.createElement("li");
     const label = document.createElement("strong");
     label.textContent = `${src.label}: `;
-    row.append(label);
+    row.append(label, "sucht …");
+    list.append(row);
+    const show = (...parts) => { row.replaceChildren(label, ...parts); };
+    let res;
+    try {
+      const params = new URLSearchParams({ ean: article.ean || "", name: name || "", skip: skip.join(","), only: src.id });
+      const r = await fetch(`/api/article/locate?${params}`, { signal });
+      res = await r.json();
+      if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
+    } catch (e) {
+      if (e.name === "AbortError" || run !== locateRun) return;
+      show(`Suche nicht möglich (${e.message}) – wird bei der Prüfung erneut versucht`);
+      return;
+    }
+    if (run !== locateRun) return; // inzwischen anderer Artikel gewählt
     const set = $(`fieldset[data-source="${src.id}"]`);
     const queryField = $('[data-field="query"]', set);
     const hit = res.found[src.id];
@@ -412,29 +467,29 @@ async function locateOthers(article) {
       return a;
     };
     if (hit && hit.confidence !== "variant") {
-      queryField.value = hit.query;
+      // Nur anzeigen: die Zuordnung wird bei jeder Prüfung neu gesucht und über die EAN abgesichert,
+      // gespeichert werden nur Angaben, die der Nutzer selbst einträgt oder bestätigt
       $('[data-field="enabled"]', set).checked = true;
-      row.append("✔ ", link(hit), ` (${CONFIDENCE_TEXT[hit.confidence]})`);
+      show("✔ ", link(hit), ` (${CONFIDENCE_TEXT[hit.confidence]})`);
     } else if (hit) {
       row.classList.add("warn");
-      row.append("⚠ ähnliches Gerät, evtl. Händler-Variante: ", link(hit));
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = "übernehmen";
       btn.addEventListener("click", () => {
         queryField.value = hit.query;
+        confirmedVariants[src.id] = hit.query;
         $('[data-field="enabled"]', set).checked = true;
         row.classList.remove("warn");
         btn.replaceWith(" ✔ übernommen");
       });
-      row.append(btn);
+      show("⚠ ähnliches Gerät, evtl. Händler-Variante: ", link(hit), btn);
     } else if (res.errors[src.id]) {
-      row.append(`Suche nicht möglich (${res.errors[src.id]}) – wird bei der Prüfung erneut versucht`);
+      show(`Suche nicht möglich (${res.errors[src.id]}) – wird bei der Prüfung erneut versucht`);
     } else {
-      row.append("nicht gefunden – wird bei jeder Prüfung erneut gesucht");
+      show("nicht gefunden – wird bei jeder Prüfung erneut gesucht");
     }
-    list.append(row);
-  }
+  }));
 }
 
 async function searchArticle() {
@@ -553,6 +608,10 @@ $("#btn-test-notify").addEventListener("click", async () => {
 const logDialog = $("#log-dialog");
 let logAfter = 0, logTimer = null;
 
+$("#log-warn-only").addEventListener("change", (ev) => {
+  for (const row of $("#log-lines").children) row.hidden = ev.target.checked && row.classList.contains("info");
+});
+
 async function loadLogs() {
   try {
     const lines = await api("GET", `/api/logs?after=${logAfter}`);
@@ -561,6 +620,7 @@ async function loadLogs() {
     for (const line of lines) {
       const row = document.createElement("div");
       row.className = `log-line ${line.level.toLowerCase()}`;
+      row.hidden = $("#log-warn-only").checked && line.level === "INFO";
       const time = new Date(line.time).toLocaleTimeString("de-DE");
       row.textContent = `${time}  ${line.message}`;
       box.append(row);
@@ -581,6 +641,8 @@ logDialog.addEventListener("close", () => clearTimeout(logTimer));
 
 // ---------- Allgemein ----------
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+// Dialog zu: laufende Shop-Suchen abbrechen
+watchDialog.addEventListener("close", () => { locateRun++; locateAbort?.abort(); });
 $("#btn-add").addEventListener("click", () => openWatchDialog(null));
 $("#btn-check-all").addEventListener("click", async () => {
   try { await api("POST", "/api/check"); await load(); } catch (e) { alert(e.message); }
