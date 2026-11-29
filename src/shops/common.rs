@@ -151,6 +151,21 @@ pub fn shop_query(term: &str) -> String {
         .join(" ")
 }
 
+/// Andere Schreibweisen eines Suchbegriffs für Suchen, die Groß-/Kleinschreibung unterscheiden:
+/// ganz klein und ganz groß (ohne Dubletten und ohne den Begriff selbst). Links bleiben außen vor.
+pub fn case_variants(term: &str) -> Vec<String> {
+    if term.contains("://") {
+        return vec![];
+    }
+    let mut out: Vec<String> = vec![];
+    for v in [term.to_lowercase(), term.to_uppercase()] {
+        if v != term && !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    out
+}
+
 /// Modellbezeichnungen in einem Text (Wörter aus Buchstaben und Ziffern, mind. 4 Zeichen).
 pub fn model_tokens(text: &str) -> Vec<String> {
     name_tokens(text)
@@ -219,6 +234,8 @@ mod name_tests {
         assert_eq!(shop_query("Apple AirPods Pro 3"), "Apple AirPods Pro 3");
         assert_eq!(shop_query("8806096686102"), "8806096686102");
         assert_eq!(shop_query("https://www.expert.de/shop/x-123.html"), "https://www.expert.de/shop/x-123.html");
+        assert_eq!(case_variants("Ix 2500"), vec!["ix 2500".to_string(), "IX 2500".to_string()]);
+        assert!(case_variants("https://x.de/A").is_empty());
         assert!(name_match("lg oled65g68lw", "LG OLED65G68LW evo") >= NAME_MATCH_MIN, "Abgleich ignoriert Groß-/Kleinschreibung");
     }
 

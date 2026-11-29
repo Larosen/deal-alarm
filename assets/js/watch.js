@@ -354,7 +354,7 @@ export async function searchArticle() {
     if (!res.results.length) {
       const li = document.createElement("li");
       li.className = "muted";
-      li.textContent = "Keine Treffer bei expert – füge eine Shop-URL oder die EAN ein oder beobachte per Namenssuche:";
+      li.textContent = "Keine Treffer bei expert (auch nicht in anderer Groß-/Kleinschreibung) – Schreibweise prüfen, eine Shop-URL oder die EAN einfügen oder per Namenssuche beobachten:";
       list.append(li);
     }
     for (const hit of res.results) {
