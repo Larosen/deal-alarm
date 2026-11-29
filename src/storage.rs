@@ -46,6 +46,8 @@ pub struct Settings {
     pub mediamarkt_rate_per_min: i64,
     /// mydealz-Suche (eine Anfrage je Gerät und Prüfung)
     pub mydealz_rate_per_min: i64,
+    /// Filialen ohne das Produkt erst nach so vielen Stunden wieder abfragen (0 = in jedem Lauf)
+    pub no_offer_recheck_hours: i64,
     /// ältere Filialpreise zählen nicht mehr für den Dealalarm
     pub price_max_age_hours: i64,
 }
@@ -74,6 +76,7 @@ impl Default for Settings {
             mediamarkt_rate_per_min: 10,
             mydealz_rate_per_min: 6,
             price_max_age_hours: 24,
+            no_offer_recheck_hours: 12,
         }
     }
 }
@@ -232,6 +235,21 @@ pub fn migrate(mut state: Value) -> Value {
 pub struct Storage {
     path: PathBuf,
     state: Mutex<State>,
+    /// Ungespeicherte Änderungen vorhanden
+    dirty: std::sync::atomic::AtomicBool,
+    /// Gesammeltes Schreiben im Hintergrund aktiv (sonst wird sofort geschrieben, z. B. in Tests)
+    autosave: std::sync::atomic::AtomicBool,
+    /// Nur ein Schreibvorgang gleichzeitig
+    write_lock: Mutex<()>,
+}
+
+/// Abstand, in dem gesammelte Änderungen geschrieben werden
+pub const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Drop for Storage {
+    fn drop(&mut self) {
+        self.flush();
+    }
 }
 
 impl Storage {
@@ -245,32 +263,96 @@ impl Storage {
         } else {
             State::default()
         };
-        Ok(Storage { path, state: Mutex::new(state) })
+        Ok(Storage {
+            path,
+            state: Mutex::new(state),
+            dirty: false.into(),
+            autosave: false.into(),
+            write_lock: Mutex::new(()),
+        })
     }
 
-    fn save(&self, state: &State) {
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    /// Schreibt Änderungen gesammelt im Hintergrund (höchstens alle [`AUTOSAVE_INTERVAL`]) statt bei jeder
+    /// Änderung – während der Filial-Scans wären das sonst mehrere Schreibvorgänge pro Sekunde.
+    pub fn start_autosave(self: &std::sync::Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        self.autosave.store(true, Ordering::SeqCst);
+        let storage = std::sync::Arc::downgrade(self);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(AUTOSAVE_INTERVAL);
+            match storage.upgrade() {
+                Some(s) => s.flush(),
+                None => break,
+            }
+        });
+    }
+
+    /// Ungespeicherte Änderungen jetzt schreiben (z. B. beim Beenden).
+    pub fn flush(&self) {
+        use std::sync::atomic::Ordering;
+        let _writing = self.write_lock.lock().unwrap();
+        if !self.dirty.swap(false, Ordering::SeqCst) {
+            return;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let result = serde_json::to_string_pretty(state)
-            .map_err(|e| e.to_string())
-            .and_then(|text| std::fs::write(&tmp, text).map_err(|e| e.to_string()))
-            .and_then(|_| std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string()));
-        if let Err(e) = result {
+        // Kopie ziehen und außerhalb der Sperre serialisieren – Anfragen der Oberfläche warten so nicht
+        let snapshot = self.state.lock().unwrap().clone();
+        if let Err(e) = self.write(&snapshot) {
+            self.dirty.store(true, Ordering::SeqCst); // beim nächsten Mal erneut versuchen
             crate::error!("Speichern von {} fehlgeschlagen: {e}", self.path.display());
         }
     }
 
+    fn write(&self, state: &State) -> Result<(), String> {
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        // kompakt statt eingerückt: die Datei ist mit allen Filialpreisen schnell einige MB groß
+        let text = serde_json::to_string(state).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        let mut state = self.state.lock().unwrap();
-        let out = f(&mut state);
-        self.save(&state);
+        use std::sync::atomic::Ordering;
+        let out = {
+            let mut state = self.state.lock().unwrap();
+            f(&mut state)
+        };
+        self.dirty.store(true, Ordering::SeqCst);
+        if !self.autosave.load(Ordering::SeqCst) {
+            self.flush();
+        }
         out
     }
 
     pub fn get_state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+
+    /// Zustand für die Oberfläche: ohne Filialpreise und Verlauf (die machen den Großteil aus und
+    /// werden dort nicht gebraucht) – spart bei jeder Aktualisierung das Kopieren von mehreren MB.
+    pub fn get_state_summary(&self) -> State {
+        let state = self.state.lock().unwrap();
+        State {
+            settings: state.settings.clone(),
+            scheduler: state.scheduler.clone(),
+            watches: state
+                .watches
+                .iter()
+                .map(|w| Watch {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    target_price: w.target_price,
+                    enabled: w.enabled,
+                    ean: w.ean.clone(),
+                    sources: w.sources.clone(),
+                    results: w.results.clone(),
+                    store_prices: Default::default(),
+                    history: vec![],
+                })
+                .collect(),
+        }
     }
 
     pub fn get_settings(&self) -> Settings {
@@ -364,6 +446,19 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autosave_collects_writes_and_flush_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = std::sync::Arc::new(Storage::open(dir.path()).unwrap());
+        storage.start_autosave();
+        storage.add_watch(Watch { name: "A".into(), ..Default::default() });
+        assert!(!dir.path().join("state.json").exists(), "erst gesammelt, nicht sofort geschrieben");
+        storage.flush();
+        let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
+        assert!(text.contains("\"A\"") && !text.contains("\n  "), "kompakt gespeichert");
+        assert_eq!(Storage::open(dir.path()).unwrap().list_watches().len(), 1);
+    }
 
     #[test]
     fn enables_idealo_once_for_existing_watches() {

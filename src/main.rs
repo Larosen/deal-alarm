@@ -47,7 +47,11 @@ async fn main() {
     }
     let data_dir = PathBuf::from(env_or("DATA_DIR", "./data"));
     let storage = match Storage::open(&data_dir) {
-        Ok(storage) => Arc::new(storage),
+        Ok(storage) => {
+            let storage = Arc::new(storage);
+            storage.start_autosave();
+            storage
+        }
         Err(error) => {
             eprintln!("Zustand kann nicht geladen werden: {error}");
             std::process::exit(1);
@@ -69,6 +73,7 @@ async fn main() {
     if !trusted_proxies.is_empty() {
         info!("X-Forwarded-For wird ausgewertet für Proxys: {}", trusted_proxies.spec());
     }
+    let storage_for_shutdown = storage.clone();
     let state = AppState {
         storage,
         engine,
@@ -96,4 +101,6 @@ async fn main() {
     if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await {
         warn!("Server beendet: {error}");
     }
+    // gesammelte Änderungen nicht verlieren
+    storage_for_shutdown.flush();
 }

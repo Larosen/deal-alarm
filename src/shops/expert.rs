@@ -37,6 +37,9 @@ impl Scannable for ExpertStore {
     fn coordinates(&self) -> Option<Coords> {
         self.coordinates
     }
+    fn always_check(&self) -> bool {
+        self.id == ONLINE_STORE
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -539,7 +542,18 @@ impl Source for Expert {
                 }
             }
         };
-        let listings = self.find_listings(&product).await;
+        // Weitere Artikelnummern desselben Geräts: einmal am Tag suchen (bis zu 3 Anfragen), sonst gemerkte nehmen
+        let cached: Option<BTreeMap<String, String>> = state
+            .meta
+            .get("listings")
+            .filter(|_| state.meta_str("listings_for") == Some(product.webcode.as_str()))
+            .filter(|_| state.meta_str("listings_at").is_some_and(|t| crate::util::age_hours(t) < 24.0))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .filter(|m: &BTreeMap<String, String>| m.contains_key(&product.webcode));
+        let (listings, listings_at) = match cached {
+            Some(m) => (m, state.meta_str("listings_at").unwrap_or_default().to_string()),
+            None => (self.find_listings(&product).await, crate::util::now_iso()),
+        };
         let webcodes: Vec<String> = listings.keys().cloned().collect(); // BTreeMap: sortiert
         // Filialstatus gilt nur für diese Artikel
         let state = if state.meta.get("webcodes") != Some(&json!(webcodes)) { StoreState::default() } else { state };
@@ -554,6 +568,7 @@ impl Source for Expert {
         );
         let user_coords = plz_coordinates(&settings.plz).await;
         let (client, api) = (self.client.clone(), self.api.clone());
+        let listings_json = json!(listings);
         let (webcodes_arc, listings_arc) = (Arc::new(webcodes.clone()), Arc::new(listings));
         let fetch = {
             let limiter = limiter.clone();
@@ -561,8 +576,8 @@ impl Source for Expert {
                 Self::fetch_store(client.clone(), api.clone(), limiter.clone(), webcodes_arc.clone(), listings_arc.clone(), store)
             }
         };
-        let (mut state, stats) = scan::run(
-            &stores, state, fetch, budget, settings.expert_workers.max(1) as usize, Some(progress),
+        let (mut state, stats) = scan::run_with(
+            &stores, state, fetch, budget, settings.expert_workers.max(1) as usize, settings.no_offer_recheck_hours.max(0) as f64, Some(progress),
             |offer| !apply_filters(vec![offer.clone()], &cfg, user_coords).is_empty(),
         )
         .await;
@@ -586,6 +601,9 @@ impl Source for Expert {
         };
         state.meta.insert("webcodes".into(), json!(webcodes));
         state.meta.insert("product_url".into(), json!(product.url));
+        state.meta.insert("listings".into(), listings_json);
+        state.meta.insert("listings_for".into(), json!(product.webcode));
+        state.meta.insert("listings_at".into(), json!(listings_at));
         Ok((result, state))
     }
 }
@@ -717,6 +735,10 @@ mod tests {
         assert_eq!(result.price, Some(120.0));
         assert!(result.detail.contains("2 expert-Artikelnummern"));
         assert_eq!(state.meta["webcodes"], json!(["111", "222"]));
+        // zweite Prüfung am selben Tag: gemerkte Artikelnummern, ohne neue Suche
+        assert_eq!(state.meta_str("listings_for"), Some("111"));
+        let (again, _) = expert.check(&watch, &settings, state.clone(), &mut reporter).await.unwrap();
+        assert_eq!(again.price, Some(120.0));
         assert_eq!(state.stores[ONLINE_STORE].offer.as_ref().unwrap().webcode.as_deref(), Some("111"));
         assert_eq!(expert.offer_url(&state, ONLINE_STORE).unwrap(), state.meta["product_url"].as_str().unwrap());
         assert!(expert.offer_url(&state, "e_5").unwrap().ends_with("?branch_id=e_5"));

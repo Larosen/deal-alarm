@@ -91,6 +91,9 @@ impl Scannable for Market {
     fn coordinates(&self) -> Option<Coords> {
         self.coordinates
     }
+    fn always_check(&self) -> bool {
+        self.id == ONLINE_STORE
+    }
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -959,7 +962,8 @@ impl Source for Euronics {
             }
         };
         let budget = Some(settings.euronics_stores_per_cycle).filter(|b| *b > 0).map(|b| b as usize);
-        let (mut state, stats) = scan::run(&stores, state, fetch, budget, HOSTS.len(), Some(progress), |_| true).await;
+        let skip_hours = settings.no_offer_recheck_hours.max(0) as f64;
+        let (mut state, stats) = scan::run_with(&stores, state, fetch, budget, HOSTS.len(), skip_hours, Some(progress), |_| true).await;
 
         let offers = scan::fresh_offers(&state, settings.price_max_age_hours.max(1) as f64);
         let best = offers.first();

@@ -88,6 +88,9 @@ Jede Filiale wird einzeln abgefragt. Damit auch strenge Rate-Limits nicht zum Pr
 - **Rotierendes Budget:** Optional nur *N* Filialen pro Zyklus. Bis zur Hälfte des Budgets geht an die
   bisher günstigsten Filialen (damit ein Deal auf aktuellen Daten beruht), der Rest rotiert durch
   ungeprüfte und am längsten nicht geprüfte Filialen. So sind über mehrere Zyklen alle Filialen abgedeckt.
+- **Filialen ohne das Produkt** werden erst nach einer einstellbaren Zeit (Standard 12 Stunden) wieder abgefragt –
+  bei Euronics führt gut die Hälfte der Märkte ein Gerät gar nicht. Filialen mit Angebot und der Onlineshop werden in
+  jedem Lauf geprüft. 0 = alle Filialen in jedem Lauf.
 - **Gültigkeit:** Filialpreise, die älter als die eingestellte Zeit sind (Standard 24 h), zählen nicht
   mehr für den Dealalarm und werden in der Tabelle als „veraltet“ markiert.
 
