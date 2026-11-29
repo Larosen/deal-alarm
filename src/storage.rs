@@ -40,6 +40,8 @@ pub struct Settings {
     pub amazon_rate_per_min: i64,
     /// idealo (Preisvergleich) – eine Anfrage pro Prüfung
     pub idealo_rate_per_min: i64,
+    /// Mindestabstand zwischen zwei idealo-Abfragen (Geräten) in Minuten; 0 = ohne Abstand
+    pub idealo_interval_minutes: i64,
     /// MediaMarkt und Saturn (je Domain)
     pub mediamarkt_rate_per_min: i64,
     /// mydealz-Suche (eine Anfrage je Gerät und Prüfung)
@@ -68,6 +70,7 @@ impl Default for Settings {
             euronics_stores: String::new(),
             amazon_rate_per_min: 4,
             idealo_rate_per_min: 4,
+            idealo_interval_minutes: 30,
             mediamarkt_rate_per_min: 10,
             mydealz_rate_per_min: 6,
             price_max_age_hours: 24,

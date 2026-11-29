@@ -37,6 +37,19 @@ const BLOCK_PAUSE_HOURS: i64 = 3;
 static BLOCKED: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)>>> =
     OnceLock::new();
 
+/// Frühester Start der nächsten idealo-Abfrage je Basis (Mindestabstand zwischen Geräten)
+static NEXT_CHECK: OnceLock<std::sync::Mutex<std::collections::HashMap<String, chrono::DateTime<chrono::Local>>>> = OnceLock::new();
+
+/// Reserviert den nächsten Abfrage-Termin: liefert, wie lange bis dahin zu warten ist, und schiebt den
+/// folgenden Termin um `interval_minutes` weiter.
+fn reserve_slot(base: &str, interval_minutes: i64) -> std::time::Duration {
+    let now = chrono::Local::now();
+    let mut map = NEXT_CHECK.get_or_init(Default::default).lock().unwrap();
+    let start = map.get(base).copied().filter(|t| *t > now).unwrap_or(now);
+    map.insert(base.to_string(), start + chrono::Duration::minutes(interval_minutes.max(0)));
+    (start - now).to_std().unwrap_or_default()
+}
+
 fn blocked_until(base: &str) -> Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> {
     let map = BLOCKED.get_or_init(Default::default).lock().unwrap();
     map.get(base).copied().filter(|(_, until)| *until > chrono::Local::now())
@@ -401,6 +414,19 @@ impl Source for Idealo {
         state: StoreState,
         progress: &mut crate::activity::ScanReporter,
     ) -> Result<(ShopResult, StoreState), CheckError> {
+        // Mindestabstand zwischen zwei Geräten (Einstellung „idealo: Abstand“) – die idealo-Warteschlange
+        // wartet hier, die anderen Shops laufen unabhängig weiter
+        let wait = reserve_slot(&self.base, settings.idealo_interval_minutes);
+        if !wait.is_zero() {
+            let at = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+            crate::info!(
+                "idealo · {}: wartet bis {} (Abstand {} Min. zwischen idealo-Abfragen)",
+                watch.name,
+                at.format("%H:%M"),
+                settings.idealo_interval_minutes
+            );
+            tokio::time::sleep(wait).await;
+        }
         let limiter = self.limiter(settings.idealo_rate_per_min);
         limiter.start_scan();
         let key = |w: &Watch| {
@@ -614,7 +640,7 @@ mod tests {
     }
 
     fn settings() -> Settings {
-        Settings { idealo_rate_per_min: 60000, ..Default::default() }
+        Settings { idealo_rate_per_min: 60000, idealo_interval_minutes: 0, ..Default::default() }
     }
 
     fn router() -> Router {
@@ -647,6 +673,17 @@ mod tests {
         assert_eq!(hit.confidence, Confidence::Name);
         // Ergebnis der Suche wird gemerkt
         assert!(state.meta_str("search_key").unwrap().starts_with("4548736146000|"));
+    }
+
+    #[test]
+    fn checks_are_spaced_by_the_configured_interval() {
+        let base = "http://interval-test";
+        assert!(reserve_slot(base, 30).is_zero(), "erste Abfrage sofort");
+        let second = reserve_slot(base, 30);
+        assert!(second > std::time::Duration::from_secs(29 * 60) && second <= std::time::Duration::from_secs(30 * 60), "{second:?}");
+        let third = reserve_slot(base, 30);
+        assert!(third > std::time::Duration::from_secs(59 * 60), "{third:?}");
+        assert!(reserve_slot("http://other", 0).is_zero() && reserve_slot("http://other", 0).is_zero(), "0 = ohne Abstand");
     }
 
     #[tokio::test]
