@@ -1,0 +1,329 @@
+// Deal-Alarm Oberfläche – Modul „watch“
+import { $, api, euro, fillForm, readForm } from "./core.js";
+import { SHOP_LABELS, SOURCES, load, state } from "./main.js";
+import { pct } from "./board.js";
+import { openSettings } from "./settings.js";
+
+// ---------- Gerät-Dialog ----------
+export const watchDialog = $("#watch-dialog");
+export const watchForm = $("#watch-form");
+export const WATCH_DEFAULTS = { id: "", name: "", target_price: "", enabled: true, ean: "" };
+
+// Pro Quelle ein Feldblock: aktiv, Produkt-Angabe und die Optionen der Quelle (aus /api/sources)
+export function buildSourceFields() {
+  const host = $("#source-fields");
+  host.replaceChildren();
+  for (const src of SOURCES) {
+    const set = document.createElement("fieldset");
+    set.dataset.source = src.id;
+    const legend = document.createElement("legend");
+    legend.innerHTML = '<label class="inline"><input type="checkbox" data-field="enabled"> <span></span></label>';
+    $("span", legend).textContent = src.label;
+    set.append(legend);
+    const q = document.createElement("label");
+    q.append(src.query_label + " ");
+    const input = Object.assign(document.createElement("input"), { placeholder: src.query_placeholder });
+    input.dataset.field = "query";
+    q.append(input);
+    set.append(q);
+    for (const opt of src.options) {
+      const label = document.createElement("label");
+      let el;
+      if (opt.kind === "bool") {
+        label.className = "inline";
+        el = Object.assign(document.createElement("input"), { type: "checkbox" });
+        label.append(el, " " + opt.label);
+      } else if (opt.kind === "select") {
+        label.className = "narrow";
+        el = document.createElement("select");
+        for (const [value, text] of opt.choices) el.append(new Option(text, value));
+        label.append(opt.label, el);
+      } else {
+        label.className = "narrow";
+        el = Object.assign(document.createElement("input"), { inputMode: "numeric" });
+        label.append(opt.label, el);
+      }
+      el.dataset.option = opt.key;
+      // Entfernungsfilter und „nur lokal verfügbar“ wirken nur mit PLZ (siehe updatePlzHints)
+      if (opt.key === "max_distance" || opt.key === "include_local") {
+        el.dataset.needsPlz = "1";
+        const hint = Object.assign(document.createElement("span"), { className: "plz-hint hint hidden" });
+        hint.append("Wirkt nur mit PLZ – ");
+        const link = Object.assign(document.createElement("a"), { href: "#", textContent: "PLZ in den Einstellungen eintragen" });
+        link.addEventListener("click", (ev) => { ev.preventDefault(); watchDialog.close(); openSettings(); });
+        hint.append(link);
+        label.append(hint);
+      }
+      set.append(label);
+    }
+    host.append(set);
+  }
+}
+
+// Ohne PLZ sind Entfernungsfilter wirkungslos: ausgrauen und erklären (Testbericht B-18)
+export function updatePlzHints() {
+  const noPlz = !String((state && state.settings && state.settings.plz) || "").trim();
+  for (const el of document.querySelectorAll("[data-needs-plz]")) {
+    el.disabled = noPlz;
+    const hint = $(".plz-hint", el.closest("label"));
+    if (hint) hint.classList.toggle("hidden", !noPlz);
+  }
+}
+
+export function fillSourceFields(w) {
+  for (const src of SOURCES) {
+    const set = $(`fieldset[data-source="${src.id}"]`);
+    const cfg = (w && w.sources && w.sources[src.id]) || null;
+    // Neue Geräte: Standard der Quelle; vorhandene ohne Eintrag: aus
+    $('[data-field="enabled"]', set).checked = cfg ? !!cfg.enabled : (w ? false : src.default_enabled);
+    $('[data-field="query"]', set).value = cfg ? cfg.query || "" : "";
+    for (const opt of src.options) {
+      const el = $(`[data-option="${opt.key}"]`, set);
+      const value = cfg && cfg.options && opt.key in cfg.options ? cfg.options[opt.key] : opt.default;
+      if (opt.kind === "bool") el.checked = !!value; else el.value = value;
+    }
+  }
+}
+
+// Im Anlege-Dialog per „übernehmen“ bestätigte Händler-Varianten: {Quelle: URL}
+export let confirmedVariants = {};
+
+export function readSourceFields() {
+  const out = {};
+  for (const src of SOURCES) {
+    const set = $(`fieldset[data-source="${src.id}"]`);
+    const options = {};
+    for (const opt of src.options) {
+      const el = $(`[data-option="${opt.key}"]`, set);
+      options[opt.key] = opt.kind === "bool" ? el.checked : el.value;
+    }
+    const query = $('[data-field="query"]', set).value;
+    out[src.id] = { enabled: $('[data-field="enabled"]', set).checked, query, options };
+    // Im Dialog übernommene Händler-Variante: als bestätigt speichern, solange die URL unverändert ist
+    if (query && confirmedVariants[src.id] === query) out[src.id].confirmed = true;
+  }
+  return out;
+}
+
+export function openWatchDialog(w) {
+  watchForm.reset();
+  const values = { ...WATCH_DEFAULTS, ...(w || {}) };
+  if (w) values.target_price = Number(w.target_price).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  fillForm(watchForm, values);
+  fillSourceFields(w);
+  setReference(bestResultPrice(w));
+  updatePlzHints();
+  $("#watch-dialog-title").textContent = w ? "Gerät bearbeiten" : "Gerät hinzufügen";
+  $("#watch-error").textContent = "";
+  $("#article-results").classList.add("hidden");
+  $("#article-query").value = "";
+  $("#article-status").textContent = "";
+  $("#article-locate").classList.add("hidden");
+  locateRun++;
+  confirmedVariants = {};
+  watchDialog.showModal();
+}
+
+watchForm.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const values = { ...readForm(watchForm), sources: readSourceFields() };
+  const id = values.id;
+  delete values.id;
+  // Dasselbe Gerät (gleiche EAN) schon in der Watchlist? Doppelt prüfen kostet die doppelten Anfragen.
+  const ean = String(values.ean || "").trim().replace(/^0+/, "");
+  const twin = ean && state.watches.find((w) => w.id !== id && String(w.ean || "").trim().replace(/^0+/, "") === ean);
+  if (twin && !confirm(`Dieses Gerät wird bereits überwacht („${twin.name}“, Wunschpreis ${euro(twin.target_price)}). Trotzdem speichern?`)) return;
+  try {
+    if (id) await api("PUT", `/api/watches/${id}`, values);
+    else await api("POST", "/api/watches", values);
+    watchDialog.close();
+    await load();
+  } catch (e) { $("#watch-error").textContent = e.message; }
+});
+
+// Ein Artikel für alle Shops: Auswahl füllt Name, EAN und die Produkt-Angaben der Quellen
+// ---------- Wunschpreis-Regler ----------
+// Bezugspreis = aktuell bester bekannter Preis (Ergebnisse des Geräts bzw. Preis aus der Suche)
+export let referencePrice = null; // { price, shop }
+export const parsePrice = (text) => {
+  let t = String(text || "").replace(/[€\s]/g, "");
+  if (!t) return NaN;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if ((t.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(t)) t = t.replace(/\./g, "");
+  return Number(t);
+};
+export const roundTarget = (v) => v >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+
+export function bestResultPrice(w) {
+  let best = null;
+  for (const [shop, r] of Object.entries((w && w.results) || {})) {
+    if (r && r.available && r.price != null && !r.error && (!best || r.price < best.price)) best = { price: r.price, shop: SHOP_LABELS[shop] || shop };
+  }
+  return best;
+}
+
+export function setReference(ref) {
+  referencePrice = ref && ref.price > 0 ? ref : null;
+  updateTargetUi("price");
+}
+
+// source = "slider": Regler bewegt -> Preis setzen; "price": Preis getippt -> Regler nachziehen
+export function updateTargetUi(source) {
+  const range = $("#target-range"), out = $("#target-discount"), field = watchForm.elements.target_price;
+  if (!referencePrice) {
+    range.disabled = true;
+    out.textContent = "Sobald ein Preis bekannt ist (Suche oder erste Prüfung), lässt sich der Wunschpreis hier als Rabatt einstellen.";
+    return;
+  }
+  range.disabled = false;
+  const ref = referencePrice.price;
+  if (source === "slider") {
+    field.value = roundTarget(ref * (1 - range.value / 100)).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  const target = parsePrice(field.value);
+  if (!(target > 0)) { out.textContent = `Bester Preis zurzeit ${euro(ref)} (${referencePrice.shop})`; return; }
+  const diff = ref - target, pct = diff / ref * 100;
+  if (source !== "slider") range.value = Math.min(60, Math.max(0, pct));
+  out.textContent = diff > 0
+    ? `${pct.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % bzw. ${euro(diff)} unter dem besten Preis (${euro(ref)}, ${referencePrice.shop})`
+    : `Liegt nicht unter dem besten Preis (${euro(ref)}, ${referencePrice.shop}) – der Alarm käme sofort.`;
+}
+$("#target-range").addEventListener("input", () => updateTargetUi("slider"));
+watchForm.elements.target_price.addEventListener("input", () => updateTargetUi("price"));
+
+export function applyArticle(article) {
+  const f = watchForm.elements;
+  if (article.title) f.name.value = article.title;
+  if (article.price > 0) setReference({ price: article.price, shop: "expert" });
+  f.ean.value = article.ean || "";
+  const status = [];
+  for (const src of SOURCES) {
+    const set = $(`fieldset[data-source="${src.id}"]`);
+    const query = (article.queries || {})[src.id] || "";
+    const found = (article.found || {})[src.id];
+    $('[data-field="query"]', set).value = query;
+    if (query) $('[data-field="enabled"]', set).checked = true;
+    if (found) status.push(`${src.label}: gefunden ✔`);
+    else if ($('[data-field="enabled"]', set).checked) {
+      status.push(`${src.label}: wird über ${article.ean ? "die EAN (sonst den Namen)" : "den Namen"} gesucht`);
+    }
+  }
+  $("#article-status").textContent = status.join(" · ");
+  $("#article-results").classList.add("hidden");
+  locateOthers(article);
+}
+
+// Sucht das Gerät gleichzeitig in den übrigen Shops und zeigt, was gefunden wurde.
+// Sichere Treffer (gleiche EAN bzw. Modellnummer) werden als feste Zuordnung eingetragen,
+// ähnliche Geräte (Händler-Varianten) nur nach Bestätigung.
+export let locateRun = 0;
+export let locateAbort = null;
+export const CONFIDENCE_TEXT = { ean: "gleiche EAN", name: "Name und Modellnummer passen" };
+export async function locateOthers(article) {
+  const list = $("#article-locate");
+  const run = ++locateRun;
+  const name = article.title || watchForm.elements.name.value;
+  const skip = Object.keys(article.found || {});
+  // mydealz sucht Deals bei jeder Prüfung, eine feste Zuordnung gibt es dort nicht
+  const pending = SOURCES.filter((s) => !skip.includes(s.id) && s.id !== "mydealz");
+  if (!pending.length || (!article.ean && (name || "").trim().length < 3)) {
+    list.classList.add("hidden");
+    return;
+  }
+  list.replaceChildren();
+  list.classList.remove("hidden");
+  locateAbort?.abort();
+  locateAbort = new AbortController();
+  const signal = locateAbort.signal;
+  // Je Shop eine eigene Anfrage – jede Zeile zeigt ihren eigenen Stand
+  await Promise.all(pending.map(async (src) => {
+    const row = document.createElement("li");
+    const label = document.createElement("strong");
+    label.textContent = `${src.label}: `;
+    row.append(label, "sucht …");
+    list.append(row);
+    const show = (...parts) => { row.replaceChildren(label, ...parts); };
+    let res;
+    try {
+      const params = new URLSearchParams({ ean: article.ean || "", name: name || "", skip: skip.join(","), only: src.id });
+      const r = await fetch(`/api/article/locate?${params}`, { signal });
+      res = await r.json();
+      if (!r.ok) throw new Error(res.error || `HTTP ${r.status}`);
+    } catch (e) {
+      if (e.name === "AbortError" || run !== locateRun) return;
+      show(`Suche nicht möglich (${e.message}) – wird bei der Prüfung erneut versucht`);
+      return;
+    }
+    if (run !== locateRun) return; // inzwischen anderer Artikel gewählt
+    const set = $(`fieldset[data-source="${src.id}"]`);
+    const queryField = $('[data-field="query"]', set);
+    const hit = res.found[src.id];
+    const link = (h) => {
+      const a = document.createElement("a");
+      a.href = h.query; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = h.title || h.query;
+      return a;
+    };
+    if (hit && hit.confidence !== "variant") {
+      // Nur anzeigen: die Zuordnung wird bei jeder Prüfung neu gesucht und über die EAN abgesichert,
+      // gespeichert werden nur Angaben, die der Nutzer selbst einträgt oder bestätigt
+      $('[data-field="enabled"]', set).checked = true;
+      show("✔ ", link(hit), ` (${CONFIDENCE_TEXT[hit.confidence]})`);
+    } else if (hit) {
+      row.classList.add("warn");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "übernehmen";
+      btn.addEventListener("click", () => {
+        queryField.value = hit.query;
+        confirmedVariants[src.id] = hit.query;
+        $('[data-field="enabled"]', set).checked = true;
+        row.classList.remove("warn");
+        btn.replaceWith(" ✔ übernommen");
+      });
+      show("⚠ ähnliches Gerät, evtl. Händler-Variante: ", link(hit), btn);
+    } else if (res.errors[src.id]) {
+      show(`Suche nicht möglich (${res.errors[src.id]}) – wird bei der Prüfung erneut versucht`);
+    } else {
+      show("nicht gefunden – wird bei jeder Prüfung erneut gesucht");
+    }
+  }));
+}
+
+export async function searchArticle() {
+  const q = $("#article-query").value.trim();
+  const list = $("#article-results");
+  if (!q) return;
+  $("#article-status").textContent = "Suche …";
+  list.classList.add("hidden");
+  try {
+    const res = await api("GET", `/api/article/resolve?q=${encodeURIComponent(q)}`);
+    $("#article-status").textContent = "";
+    if (res.article) return applyArticle(res.article);
+    list.replaceChildren();
+    list.classList.remove("hidden");
+    if (!res.results.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "Keine Treffer bei expert – füge eine Shop-URL oder die EAN ein oder beobachte per Namenssuche:";
+      list.append(li);
+    }
+    for (const hit of res.results) {
+      const li = document.createElement("li");
+      li.textContent = `${hit.title}${hit.ean ? ` · EAN ${hit.ean}` : ""}`;
+      li.addEventListener("click", () => applyArticle({ title: hit.title, ean: hit.ean, price: hit.price,
+        queries: { [hit.source]: hit.query }, found: { [hit.source]: true } }));
+      list.append(li);
+    }
+    // Immer möglich: nur über den Namen in allen Shops suchen lassen
+    const byName = document.createElement("li");
+    byName.textContent = `🔎 „${q}“ per Namenssuche in allen Shops beobachten`;
+    byName.addEventListener("click", () => applyArticle({ title: q, ean: "", queries: {}, found: {} }));
+    list.append(byName);
+  } catch (e) { $("#article-status").textContent = e.message; }
+}
+$("#btn-article-search").addEventListener("click", searchArticle);
+$("#article-query").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); searchArticle(); } });
+
+// Dialog zu: laufende Shop-Suchen abbrechen
+watchDialog.addEventListener("close", () => { locateRun++; locateAbort?.abort(); });
