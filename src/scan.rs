@@ -199,6 +199,29 @@ where
 }
 
 /// Alle Angebote, die nicht älter als `max_age_hours` sind, günstigste zuerst.
+/// Abholung statt Versand: Filialen im Umkreis `pickup_km` um die eigene PLZ, die das Gerät vorrätig haben,
+/// zählen ohne Versandkosten (Gesamtpreis = Artikelpreis). Weiter entfernte Filialen und Angebote ohne
+/// Marktbestand behalten den Versand. `pickup_km` 0 oder keine PLZ: unverändert. Ergebnis neu nach Preis sortiert.
+pub fn apply_pickup(offers: Vec<Offer>, pickup_km: i64, user: Option<crate::model::Coords>) -> Vec<Offer> {
+    let Some(user) = user.filter(|_| pickup_km > 0) else { return offers };
+    let mut out: Vec<Offer> = offers
+        .into_iter()
+        .map(|mut o| {
+            if let Some(store) = o.coordinates {
+                let km = crate::util::haversine_km(user, store);
+                o.distance_km = o.distance_km.or(Some(km.round() as i64));
+                if o.store_stock > 0 && km <= pickup_km as f64 && o.total_price > o.price {
+                    o.total_price = o.price;
+                    o.pickup = true;
+                }
+            }
+            o
+        })
+        .collect();
+    out.sort_by(|a, b| a.total_price.total_cmp(&b.total_price));
+    out
+}
+
 pub fn fresh_offers(state: &StoreState, max_age_hours: f64) -> Vec<Offer> {
     let mut offers: Vec<Offer> = state
         .stores
@@ -392,5 +415,25 @@ mod tests {
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].store_id.as_deref(), Some("a"));
         assert_eq!(fresh_offers(&state, f64::INFINITY).len(), 2);
+    }
+
+    #[test]
+    fn pickup_drops_shipping_only_nearby_and_in_stock() {
+        let home = (52.52, 13.40); // Berlin
+        let offer = |price: f64, shipping: f64, coords: (f64, f64), store_stock: i64| Offer {
+            price, shipping: Some(shipping), total_price: price + shipping, store_stock, online_stock: 1, coordinates: Some(coords), ..Default::default()
+        };
+        let offers = vec![
+            offer(1679.83, 79.90, (48.14, 11.58), 1), // München: zu weit, Versand bleibt
+            offer(1699.00, 79.90, (52.40, 13.06), 1), // Potsdam (~27 km), vorrätig: Abholung
+            offer(1650.00, 79.90, (52.50, 13.30), 0), // Berlin, aber nicht im Markt vorrätig
+        ];
+        let out = apply_pickup(offers.clone(), 50, Some(home));
+        assert_eq!((out[0].total_price, out[0].pickup), (1699.0, true));
+        assert!(out.iter().filter(|o| !o.pickup).all(|o| o.total_price > o.price));
+        assert_eq!(out[0].distance_km, Some(27));
+        // aus oder ohne PLZ: unverändert
+        assert_eq!(apply_pickup(offers.clone(), 0, Some(home)), offers);
+        assert_eq!(apply_pickup(offers.clone(), 50, None), offers);
     }
 }

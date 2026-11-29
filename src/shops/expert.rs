@@ -186,7 +186,9 @@ pub fn apply_filters(offers: Vec<Offer>, cfg: &crate::storage::SourceConfig, use
 fn describe(best: Option<&Offer>, count: usize) -> String {
     let Some(best) = best else { return "In keiner Filiale verfügbar".into() };
     let mut parts = vec![best.store_name.clone().unwrap_or_default()];
-    if best.online_stock > 0 {
+    if best.pickup {
+        parts.push(format!("Abholung ({} km, ohne Versand)", best.distance_km.map_or("?".to_string(), |d| d.to_string())));
+    } else if best.online_stock > 0 {
         parts.push("versandfähig".into());
     } else {
         parts.push(format!(
@@ -612,6 +614,7 @@ impl Source for Expert {
         .await;
 
         let fresh = scan::fresh_offers(&state, settings.price_max_age_hours.max(1) as f64);
+        let fresh = scan::apply_pickup(fresh, settings.pickup_km, plz_coordinates(&settings.plz).await);
         let offers = apply_filters(fresh, &cfg, user_coords);
         let best = offers.first();
         let mut detail = describe(best, offers.len());

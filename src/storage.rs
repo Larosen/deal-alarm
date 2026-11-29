@@ -58,6 +58,8 @@ pub struct Settings {
     pub no_offer_recheck_hours: i64,
     /// ältere Filialpreise zählen nicht mehr für den Dealalarm
     pub price_max_age_hours: i64,
+    /// Abholung im Umkreis (km um die PLZ): dort vorrätige Filialen zählen ohne Versand; 0 = Versand immer einrechnen
+    pub pickup_km: i64,
 }
 
 impl Default for Settings {
@@ -89,6 +91,7 @@ impl Default for Settings {
             mediamarkt_rate_per_min: 10,
             mydealz_rate_per_min: 6,
             price_max_age_hours: 24,
+            pickup_km: 0,
             no_offer_recheck_hours: 12,
         }
     }
