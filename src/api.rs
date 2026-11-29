@@ -402,6 +402,12 @@ async fn store_prices(State(app): State<AppState>, Path(id): Path<String>, Query
     let state = watch.store_prices.get(&shop).cloned().unwrap_or_default();
     let user_coords = plz_coordinates(&settings.plz).await;
     let all_offers = scan::fresh_offers(&state, f64::INFINITY);
+    // Abholung im Umkreis: Gesamtpreis ohne Versand (gleiche Regel wie bei der Prüfung)
+    let picked: HashMap<String, Offer> = scan::apply_pickup(all_offers.clone(), settings.pickup_km, user_coords)
+        .into_iter()
+        .filter(|o| o.pickup)
+        .filter_map(|o| Some((o.store_id.clone()?, o)))
+        .collect();
     let accepted: HashMap<String, Offer> = source
         .filter_offers(all_offers, &watch, &settings, user_coords)
         .into_iter()
@@ -425,7 +431,18 @@ async fn store_prices(State(app): State<AppState>, Path(id): Path<String>, Query
         row["matches_filter"] = json!(accepted.contains_key(store_id));
         row["distance_km"] = json!(distance);
         row["url"] = json!(url);
-        rows.push((offer.total_price, row));
+        let total = match picked.get(store_id) {
+            Some(p) => {
+                row["total_price"] = json!(p.total_price);
+                row["pickup"] = json!(true);
+                if distance.is_none() {
+                    row["distance_km"] = json!(p.distance_km);
+                }
+                p.total_price
+            }
+            None => offer.total_price,
+        };
+        rows.push((total, row));
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(Json(json!({
@@ -433,6 +450,7 @@ async fn store_prices(State(app): State<AppState>, Path(id): Path<String>, Query
         "unavailable": unavailable,
         "target_price": watch.target_price,
         "label": source.label(),
+        "pickup_km": settings.pickup_km,
     })))
 }
 
@@ -907,6 +925,31 @@ mod tests {
         assert_eq!(by_id("new")["matches_filter"], true);
         assert_eq!(call(&h.app, "GET", &format!("/api/watches/{id}/stores?shop=nope"), None, None).await.0, 400);
         assert_eq!(call(&h.app, "GET", "/api/watches/nope/stores", None, None).await.0, 404);
+    }
+
+    #[tokio::test]
+    async fn store_prices_count_pickup_nearby_without_shipping() {
+        let h = harness(None);
+        crate::shops::common::seed_plz("10115", (52.52, 13.40));
+        call(&h.app, "PUT", "/api/settings", Some(json!({"plz": "10115", "pickup_km": 50})), None).await;
+        let (_, watch) = call(&h.app, "POST", "/api/watches", Some(new_watch_body()), None).await;
+        let id = watch["id"].as_str().unwrap();
+        let now = crate::util::now_iso();
+        let entry = |name: &str, coords: (f64, f64)| StoreEntry {
+            name: name.into(), checked: now.clone(), coordinates: Some(coords),
+            offer: Some(Offer { price: 1699.0, shipping: Some(79.9), total_price: 1778.9, store_stock: 1, online_stock: 1, ..Default::default() }),
+        };
+        let mut state = StoreState::default();
+        state.stores.insert("potsdam".into(), entry("expert Potsdam", (52.40, 13.06)));
+        state.stores.insert("muenchen".into(), entry("expert München", (48.14, 11.58)));
+        h.storage.save_result(id, "expert", ShopResult::default(), None, Some(state));
+        let (_, table) = call(&h.app, "GET", &format!("/api/watches/{id}/stores?shop=expert"), None, None).await;
+        let rows = table["stores"].as_array().unwrap();
+        assert_eq!(rows[0]["store_id"], "potsdam");
+        assert_eq!((rows[0]["total_price"].as_f64(), rows[0]["pickup"].as_bool()), (Some(1699.0), Some(true)));
+        assert_eq!(rows[1]["total_price"].as_f64(), Some(1778.9));
+        assert!(rows[1].get("pickup").is_none());
+        assert_eq!(table["pickup_km"], 50);
     }
 
     #[tokio::test]

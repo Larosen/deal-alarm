@@ -24,6 +24,10 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   (S94H ≠ S95H) zählen nicht. Führt ein Shop die eigene EAN nicht, zählt die gefundene Variante ohne Rückfrage. expert
   prüft in jeder Filiale alle Varianten, mydealz erkennt Deals zu jeder Variante. Tabelle und Alarm nennen die
   Variante, von der der Preis stammt („Variante OLED65G69LS“).
+- **Versandkosten:** Bei expert, Amazon und idealo zählt der Gesamtpreis inklusive Versand. Mit **Abholung im
+  Umkreis** (Einstellungen, zusammen mit der PLZ) zählen Filialen in diesem Umkreis, die das Gerät vorrätig haben,
+  ohne Versand; in der Filialtabelle stehen sie mit „Abholung, ohne Versand“. Euronics, MediaMarkt und Saturn nennen
+  keine Versandkosten, dort zählt der Artikelpreis.
 - **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
 - **Alle Filialpreise:** sortierbar nach Preis, Entfernung oder Prüfzeit, mit Umkreis-Filter (25 bis 200 km) und
   Suche nach Filiale oder Ort. Die günstigste aktuelle Filiale ist markiert, darüber steht die günstigste im Umkreis

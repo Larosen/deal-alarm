@@ -294,3 +294,4 @@ details.more[open] { display: flex; flex-direction: column; gap: 8px; }
 .test-line { display: block; }
 .test-line.ok { color: var(--deal); }
 .test-line.fail { color: var(--danger); }
+.tag.tag-pickup { background: var(--deal-bg); color: var(--deal); }

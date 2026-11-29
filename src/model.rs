@@ -38,6 +38,9 @@ pub struct Offer {
     pub checked: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates: Option<Coords>,
+    /// Abholung in einer Filiale im Abhol-Umkreis: Gesamtpreis ohne Versand (siehe scan::apply_pickup)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pickup: bool,
 }
 
 impl Offer {
