@@ -261,6 +261,14 @@ fn coerce_like(existing: &Value, input: &Value, key: &str) -> Result<Value, ApiE
         Value::Bool(_) => json!(truthy(input)),
         Value::Number(n) if n.is_i64() || n.is_u64() => json!(number_of(input).map_err(|_| invalid())?.round() as i64),
         Value::Number(_) => json!(number_of(input).map_err(|_| invalid())?),
+        // Listen (z. B. disabled_sources): Liste von Texten oder kommagetrennter Text
+        Value::Array(_) => {
+            let items: Vec<String> = match input {
+                Value::Array(list) => list.iter().map(text_of).collect(),
+                other => text_of(other).split(',').map(str::to_string).collect(),
+            };
+            json!(items.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>())
+        }
         _ => json!(text_of(input)),
     })
 }
@@ -833,6 +841,14 @@ mod tests {
         call(&h.app, "PUT", "/api/settings", Some(json!({"ha_token": "••••"})), None).await;
         let saved = h.storage.get_settings();
         assert_eq!((saved.ha_url.as_str(), saved.ha_token.as_str()), ("http://10.0.0.5:8123", "ha_geheim"));
+        // Quellen ganz aus: Liste bleibt Liste, Text wird aufgeteilt
+        call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": ["idealo", " "]})), None).await;
+        assert_eq!(h.storage.get_settings().disabled_sources, vec!["idealo".to_string()]);
+        assert!(!h.storage.get_settings().source_on("idealo") && h.storage.get_settings().source_on("expert"));
+        call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": "idealo, mydealz"})), None).await;
+        assert_eq!(h.storage.get_settings().disabled_sources, vec!["idealo".to_string(), "mydealz".to_string()]);
+        call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": []})), None).await;
+        assert!(h.storage.get_settings().disabled_sources.is_empty());
         let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"ha_url": "10.0.0.5:8123"})), None).await;
         assert_eq!(status, 400);
         assert_eq!(h.storage.get_settings().plz, "20095");

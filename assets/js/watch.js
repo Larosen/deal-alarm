@@ -1,7 +1,7 @@
 // Deal-Alarm Oberfläche – Modul „watch“
 import { $, api, euro, fillForm, readForm } from "./core.js";
 import { SHOP_LABELS, SOURCES, load, state } from "./main.js";
-import { pct } from "./board.js";
+import { pct, sourceOff } from "./board.js";
 import { openSettings } from "./settings.js";
 
 // ---------- Gerät-Dialog ----------
@@ -83,7 +83,8 @@ export function updateSourceSummaries() {
       return opt.kind === "bool" ? el.checked !== !!opt.default : String(el.value) !== String(opt.default);
     }).length;
     const parts = [];
-    if (!on) parts.push("wird nicht geprüft");
+    if (sourceOff(src.id)) parts.push("in den Einstellungen ganz aus");
+    else if (!on) parts.push("wird nicht geprüft");
     else {
       active++;
       const fam = $("#family-on").checked ? $("#family").value.trim().toUpperCase() : "";
@@ -93,7 +94,7 @@ export function updateSourceSummaries() {
       if (r && r.price != null && !r.error) parts.push(`zuletzt ${euro(r.price)}`);
       else if (r && r.error) parts.push("zuletzt Problem");
     }
-    set.classList.toggle("off", !on);
+    set.classList.toggle("off", !on || sourceOff(src.id));
     $(".src-status", set).textContent = parts.join(" · ");
   }
   $("#source-count").textContent = `${active} von ${SOURCES.length} aktiv`;

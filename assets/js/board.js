@@ -37,7 +37,10 @@ export let expanded = new Set();
 try { expanded = new Set(JSON.parse(localStorage.getItem(EXPANDED_KEY) || "[]")); } catch { /* ohne Speicher */ }
 export const saveExpanded = () => { try { localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded])); } catch { /* egal */ } };
 
+// Quelle in den Einstellungen ganz ausgeschaltet?
+export const sourceOff = (shop) => ((state && state.settings && state.settings.disabled_sources) || []).includes(shop);
 export const isActive = (w, shop) => {
+  if (sourceOff(shop)) return false;
   const cfg = (w.sources || {})[shop] || {};
   return cfg.enabled && (cfg.query || w.ean || (w.name || "").length >= 3);
 };
