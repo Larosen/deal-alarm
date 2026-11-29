@@ -25,6 +25,10 @@ pub trait Scannable: Clone {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
     fn coordinates(&self) -> Option<Coords>;
+    /// In jedem Lauf prüfen, auch wenn zuletzt kein Angebot da war (z. B. der Onlineshop)
+    fn always_check(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -47,11 +51,25 @@ impl From<reqwest::Error> for FetchError {
 
 /// Reihenfolge der zu prüfenden Filialen für diesen Zyklus (Indizes in `stores`).
 pub fn plan<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<usize>) -> Vec<usize> {
-    let budget = budget.filter(|b| *b > 0 && *b < stores.len());
+    plan_with(stores, state, budget, 0.0)
+}
+
+/// Wie [`plan`]; Filialen, die das Produkt bei der letzten Prüfung nicht hatten, werden erst nach
+/// `skip_no_offer_hours` Stunden wieder abgefragt (0 = immer). Bei Euronics führt gut die Hälfte der
+/// Märkte ein Gerät gar nicht – das spart dort die meisten Anfragen.
+pub fn plan_with<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<usize>, skip_no_offer_hours: f64) -> Vec<usize> {
+    let skip = |store: &S, entry: &StoreEntry| {
+        skip_no_offer_hours > 0.0 && entry.offer.is_none() && !store.always_check() && age_hours(&entry.checked) < skip_no_offer_hours
+    };
+    let candidates: Vec<usize> = (0..stores.len())
+        .filter(|i| state.stores.get(stores[*i].id()).is_none_or(|e| !skip(&stores[*i], e)))
+        .collect();
+    let budget = budget.filter(|b| *b > 0 && *b < candidates.len());
     let mut known: Vec<(f64, usize)> = vec![];
     let mut never: Vec<usize> = vec![];
     let mut rest: Vec<(String, usize)> = vec![];
-    for (i, store) in stores.iter().enumerate() {
+    for &i in &candidates {
+        let store = &stores[i];
         match state.stores.get(store.id()) {
             None => never.push(i),
             Some(entry) => match &entry.offer {
@@ -88,10 +106,30 @@ pub fn plan<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<usize
 /// das `accept` erfüllt (z. B. die Filter des Geräts). Liefert (neuer Zustand, Statistik).
 pub async fn run<S, F, Fut>(
     stores: &[S],
+    state: StoreState,
+    fetch: F,
+    budget: Option<usize>,
+    workers: usize,
+    reporter: Option<&mut ScanReporter>,
+    accept: impl Fn(&Offer) -> bool,
+) -> (StoreState, Stats)
+where
+    S: Scannable,
+    F: Fn(S) -> Fut,
+    Fut: Future<Output = Result<Option<Offer>, FetchError>>,
+{
+    run_with(stores, state, fetch, budget, workers, 0.0, reporter, accept).await
+}
+
+/// Wie [`run`], mit Pause für Filialen ohne Angebot (siehe [`plan_with`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with<S, F, Fut>(
+    stores: &[S],
     mut state: StoreState,
     fetch: F,
     budget: Option<usize>,
     workers: usize,
+    skip_no_offer_hours: f64,
     mut reporter: Option<&mut ScanReporter>,
     accept: impl Fn(&Offer) -> bool,
 ) -> (StoreState, Stats)
@@ -102,7 +140,7 @@ where
 {
     let ids: HashSet<&str> = stores.iter().map(|s| s.id()).collect();
     state.stores.retain(|id, _| ids.contains(id.as_str()));
-    let queue = plan(stores, &state, budget);
+    let queue = plan_with(stores, &state, budget, skip_no_offer_hours);
     let mut stats = Stats { planned: queue.len(), ..Default::default() };
     let mut best: Option<Offer> = None;
 
@@ -226,6 +264,19 @@ mod tests {
         assert_eq!(names(&stores, &plan(&stores, &state, Some(4))), ["s1", "s0", "s4", "s5"]);
         // Budget 2: nur 1 heißes Angebot, dann ein ungeprüfter
         assert_eq!(names(&stores, &plan(&stores, &state, Some(2))), ["s1", "s4"]);
+    }
+
+    #[test]
+    fn stores_without_offer_pause_for_the_configured_time() {
+        let stores = shops(4);
+        let now = crate::util::now_iso();
+        let mut state = StoreState::default();
+        state.stores.insert("s0".into(), entry(Some(100.0), &now));
+        state.stores.insert("s1".into(), entry(None, &now)); // gerade ohne Angebot geprüft
+        state.stores.insert("s2".into(), entry(None, "2020-01-01T00:00:00+00:00")); // lange her
+        // s3 nie geprüft
+        assert_eq!(names(&stores, &plan_with(&stores, &state, None, 12.0)), ["s0", "s3", "s2"]);
+        assert_eq!(names(&stores, &plan_with(&stores, &state, None, 0.0)).len(), 4, "0 = immer");
     }
 
     #[tokio::test]

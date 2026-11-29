@@ -144,7 +144,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
-        .route("/api/state", get(get_state))
+        .route("/api/state", get(get_state_cached))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
         .route("/api/watches", post(create_watch))
         .route("/api/watches/{id}", put(edit_watch).delete(remove_watch))
@@ -301,8 +301,28 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
 
 // ---------- Routen ----------
 
+/// Zustand mit ETag: Der Browser fragt mit `If-None-Match` nach und bekommt bei unverändertem Stand
+/// nur „304 Not Modified“ – die Oberfläche fragt alle 3 Sekunden, solange Prüfungen laufen.
+async fn get_state_cached(State(app): State<AppState>, headers: axum::http::HeaderMap) -> Response {
+    let Ok(Json(data)) = get_state(State(app)).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let body = data.to_string();
+    let etag = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        body.hash(&mut hasher);
+        format!("\"{:016x}\"", hasher.finish())
+    };
+    let cache = [(header::ETAG, etag.clone()), (header::CACHE_CONTROL, "no-cache".to_string())];
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    (cache, [(header::CONTENT_TYPE, "application/json".to_string())], body).into_response()
+}
+
 async fn get_state(State(app): State<AppState>) -> ApiResult {
-    let state = app.storage.get_state();
+    let state = app.storage.get_state_summary();
     let mut data = serde_json::to_value(&state).unwrap();
     if !state.settings.ntfy_token.is_empty() {
         data["settings"]["ntfy_token"] = json!(TOKEN_MASK);
@@ -312,8 +332,11 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
     data["activity"] = app.engine.status();
     data["limiters"] = json!(ratelimit::snapshots());
     for watch in data["watches"].as_array_mut().into_iter().flatten() {
-        // Filialpreise gibt es gesammelt über /api/watches/<id>/stores
-        watch.as_object_mut().map(|w| w.remove("store_prices"));
+        // Filialpreise gibt es gesammelt über /api/watches/<id>/stores, der Verlauf wird nicht angezeigt
+        if let Some(w) = watch.as_object_mut() {
+            w.remove("store_prices");
+            w.remove("history");
+        }
     }
     Ok(Json(data))
 }
@@ -808,6 +831,19 @@ mod tests {
         assert!(send(vec![("content-type", "application/json"), ("sec-fetch-site", "same-origin")], "{}").await.is_success());
         // ohne Inhalt (z. B. curl) weiterhin erlaubt
         assert!(send(vec![], "").await.is_success());
+    }
+
+    #[tokio::test]
+    async fn state_supports_etag_revalidation() {
+        let h = harness(None);
+        let first = h.app.clone().oneshot(HttpRequest::builder().uri("/api/state").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        let etag = first.headers()[header::ETAG].to_str().unwrap().to_string();
+        let again = h.app.clone()
+            .oneshot(HttpRequest::builder().uri("/api/state").header("if-none-match", &etag).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
     }
 
     #[test]
