@@ -14,8 +14,10 @@ export function render() {
     status.append(busy.map((a) => {
       const p = a.progress || {};
       let text = `${a.label}: `;
-      text += a.current ? `${names[a.current] || "…"} ${p.planned ? `${p.done}/${p.planned}` : "startet"}` : "wartet";
-      if (a.queue.length) text += ` (+${a.queue.length} in Warteschlange)`;
+      const name = names[a.current] || "…";
+      const short = name.length > 26 ? name.slice(0, 25) + "…" : name;
+      text += a.current ? `${short} ${p.planned ? `${p.done}/${p.planned}` : "startet"}` : "wartet";
+      if (a.queue.length) text += ` (+${a.queue.length})`;
       return text;
     }).join(" · "));
   } else {
@@ -42,10 +44,22 @@ export const isActive = (w, shop) => {
 export const fmtNum = (v) => v == null ? "" : v.toLocaleString("de-DE", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 export const pct = (v) => v.toLocaleString("de-DE", { maximumFractionDigits: 1 });
 
+// Gehört ein Titel zur Modellreihe des Geräts? (wie shops/family.rs: Reihe steckt in der Modellnummer; GQ = QE = TQ)
+export function familyFits(family, text) {
+  const norm = (t) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const f = norm(family);
+  if (f.length < 5) return false;
+  const m = f.match(/^(gq|qe|tq)(\d.*)$/);
+  const aliases = m ? ["gq", "qe", "tq"].map((p) => p + m[2]) : [f];
+  return (text || "").split(/[\s,()/"„“;]+/).some((w) => aliases.some((a) => norm(w).includes(a)));
+}
+
 // Kurzer Grund für Fehler in der Zelle (der volle Text steht beim Aufklappen)
 export function shortError(text) {
   const t = (text || "").toLowerCase();
   if (t.includes("anderen gerät")) return "anderes Gerät";
+  // Shop führt die EAN nicht, hat aber ein ähnliches Gerät (Händler-Variante) – Bestätigung beim Aufklappen
+  if (t.includes("gefunden wurde")) return "andere Variante";
   if (t.includes("bot-sperre") || t.includes("blockiert") || t.includes("lehnt") || t.includes("drosselt") || t.includes("prüfseite")) return "gesperrt";
   if (t.includes("nicht gefunden") || t.includes("führt ean") || t.includes("führt dieses")) return "nicht gefunden";
   return "Fehler";
@@ -71,11 +85,15 @@ export function cellState(w, shop) {
     const p = act.progress || {};
     return { cls: "run", main: p.best_price != null ? fmtNum(p.best_price) : "prüft", sub: p.planned ? `${p.done} von ${p.planned}` : "startet", price: null };
   }
-  const queued = act && act.queue.includes(w.id);
-  if (!r) return { cls: queued ? "wait" : "none", main: "–", sub: queued ? "wartet" : "noch offen" };
-  if (r.error) return { cls: "warn", main: shortError(r.error), sub: queued ? "wartet" : "" };
-  if (!r.available) return { cls: "none", main: "–", sub: shop === "mydealz" ? "kein Deal" : "nicht verfügbar" };
-  return { cls: r.is_deal ? "hit" : "", main: fmtNum(r.price), sub: queued ? "wartet" : whereShort(shop, r), price: r.price };
+  // Wartet die Zelle auf ihre Prüfung, bleibt der letzte Stand sichtbar – nur ein kleiner Ring zeigt die Warteschlange
+  const queued = !!(act && act.queue.includes(w.id));
+  if (!r) return { cls: queued ? "wait" : "none", main: "–", sub: queued ? "wartet" : "noch offen", queued: false };
+  if (r.error) return { cls: "warn", main: shortError(r.error), sub: "", queued };
+  if (!r.available) {
+    const filtered = /passt zu den filtern|keine passt/i.test(r.detail || "");
+    return { cls: "none", main: "–", sub: shop === "mydealz" ? "kein Deal" : filtered ? "gefiltert" : "nicht verfügbar", queued };
+  }
+  return { cls: r.is_deal ? "hit" : "", main: fmtNum(r.price), sub: whereShort(shop, r), price: r.price, queued };
 }
 
 export function bestOf(w, shops) {
@@ -175,6 +193,10 @@ export function renderRow(w, columns) {
       if (c.sub) td.append(Object.assign(document.createElement("span"), { className: "sub", textContent: c.sub }));
       const r = (w.results || {})[shop];
       td.title = r ? (r.error || r.detail || "") : "";
+      if (c.queued) {
+        td.classList.add("queued");
+        td.append(Object.assign(document.createElement("span"), { className: "queue-mark", title: "wartet auf die nächste Prüfung", ariaLabel: "wartet auf Prüfung" }));
+      }
     }
     tr.append(td);
   }
@@ -280,7 +302,15 @@ export function renderDetail(w, columns, best) {
 
     const tools = document.createElement("span");
     tools.className = "s-tools";
-    if (r && r.suggestion && c.cls !== "run") {
+    if (r && r.suggestion && c.cls !== "run" && familyFits(w.family, `${r.suggestion.title} ${r.suggestion.url}`)) {
+      // Ergebnis stammt von vor dem Eintragen der Modellreihe: die Variante zählt ab der nächsten Prüfung von selbst
+      const note = Object.assign(document.createElement("span"), { className: "s-note", textContent: `Gehört zur Modellreihe ${w.family} und zählt ab der nächsten Prüfung automatisch.` });
+      const btn = Object.assign(document.createElement("button"), { type: "button", className: "small-btn", textContent: "Jetzt prüfen" });
+      btn.addEventListener("click", async () => {
+        try { await api("POST", "/api/check", { watch_id: w.id }); await load(); } catch (e) { alert(e.message); }
+      });
+      tools.append(note, btn);
+    } else if (r && r.suggestion && c.cls !== "run") {
       const btn = Object.assign(document.createElement("button"), { type: "button", className: "small-btn", textContent: `Als ${SHOP_LABELS[shop]}-Produkt übernehmen` });
       btn.title = r.suggestion.url;
       btn.addEventListener("click", async () => {

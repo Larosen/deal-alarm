@@ -42,7 +42,7 @@
     --accent-text: #12171d;
     --deal: #4cc28e;
     --deal-bg: #17372a;
-    --best-bg: #3b3317;
+    --best-bg: #4a3f12;
     --warn: #e8ad55;
     --warn-bg: #3a2b14;
     --wish: #7aa7ff;
@@ -286,3 +286,8 @@ details.more[open] { display: flex; flex-direction: column; gap: 8px; }
 .family-box { display: flex; flex-direction: column; gap: 6px; }
 #family-fields { display: flex; flex-direction: column; gap: 4px; padding-left: 26px; }
 #family-fields .hint { margin: 0; }
+
+/* Zelle in der Warteschlange: letzter Stand bleibt sichtbar, ein kleiner Ring oben rechts zeigt das Warten */
+.board td.cell { position: relative; }
+.board td.cell .queue-mark { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.s-note { color: var(--muted); font-size: 13px; margin-right: 8px; }
