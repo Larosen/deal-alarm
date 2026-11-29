@@ -4,26 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Deal-Alarm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">🔔 Deal-Alarm <span class="muted" id="brand-sources"></span> <span class="muted small" id="brand-version" title="Programmstand"></span></div>
+  <div class="brand">Deal-Alarm <span id="brand-version" class="version" title="Programmstand"></span></div>
   <div class="status" id="status">…</div>
-  <div class="actions">
+  <nav class="actions">
     <button id="btn-check-all" class="primary">Alle jetzt prüfen</button>
+    <button id="btn-add">Gerät hinzufügen</button>
     <button id="btn-log">Protokoll</button>
     <button id="btn-settings">Einstellungen</button>
-  </div>
+  </nav>
 </header>
 
 <main>
-  <section class="toolbar">
-    <h1>Watchlist</h1>
-    <button id="btn-add" class="primary">+ Gerät hinzufügen</button>
-  </section>
-  <div id="watches" class="grid"></div>
-  <p id="empty" class="empty hidden">Noch keine Geräte. Füge eins hinzu – bei einem Treffer zum Wunschpreis kommt ein Dealalarm per ntfy.</p>
+  <p id="summary" class="summary"></p>
+  <div class="sheet" id="sheet">
+    <table class="board" id="board">
+      <thead><tr id="board-head"></tr></thead>
+      <tbody id="board-body"></tbody>
+    </table>
+  </div>
+  <p id="legend" class="legend">
+    <span><i class="sw sw-hit"></i>Wunschpreis erreicht</span>
+    <span><i class="sw sw-best"></i>bester Preis, noch darüber</span>
+    <span><i class="sw sw-warn"></i>Problem, Details beim Aufklappen</span>
+    <span id="brand-sources"></span>
+  </p>
+  <p id="empty" class="empty hidden">Noch keine Geräte. Mit „Gerät hinzufügen“ legst du eins an – erreicht ein Shop deinen Wunschpreis, kommt eine Nachricht per ntfy.</p>
 </main>
 
 <!-- Gerät anlegen / bearbeiten -->
@@ -176,24 +188,7 @@
   </div>
 </dialog>
 
-<template id="watch-template">
-  <article class="card">
-    <div class="card-head">
-      <div>
-        <h3 class="name"></h3>
-        <div class="target muted"></div>
-      </div>
-      <span class="badge paused hidden">pausiert</span>
-    </div>
-    <div class="shops"></div>
-    <div class="card-actions">
-      <button data-action="check">Jetzt prüfen</button>
-      <button data-action="toggle"></button>
-      <button data-action="edit">Bearbeiten</button>
-      <button data-action="delete" class="danger">Löschen</button>
-    </div>
-  </article>
-</template>
+
 
 <script src="/static/app.js"></script>
 </body>

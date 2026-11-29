@@ -11,6 +11,11 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 
 ## Funktionen
 
+- **Preistabelle:** Geräte als Zeilen, Shops als Spalten. Grün = Wunschpreis erreicht, Gelb = bester Preis (noch
+  darüber), Bernstein = Problem. Ein Klick auf ein Gerät zeigt eine Preisskala (alle Shops und der Wunschpreis auf
+  einer Achse), die Details je Shop und die Aktionen. Auf dem Handy zeigt die Übersicht Gerät und besten Preis.
+- **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
+
 - **Ein Artikel, alle Shops:** Suchbegriff, EAN oder eine Produkt-URL von expert, Euronics, media@home oder Amazon
   eingeben – der Deal-Alarm ordnet den Artikel über die EAN automatisch den Shops zu und prüft sie zusammen
 - Watchlist mit Wunschpreis pro Gerät, pausierbar, „Jetzt prüfen“ pro Gerät oder für alle
@@ -60,7 +65,7 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   gefunden hat – ✔ bei gleicher EAN bzw. passender Modellnummer (wird fest zugeordnet), ⚠ bei einem ähnlichen Gerät
   (Händler-Variante, z. B. Samsung S93 statt S94), das man mit einem Klick übernehmen kann.
 - **Händler-Varianten nur nach Bestätigung:** Gehört eine eingetragene Produkt-URL zu einer anderen EAN als das Gerät
-  (z. B. Samsung S93 statt S94), gibt es dort keinen Preis, keinen DEAL und keinen Alarm, bis man sie auf der Karte mit
+  (z. B. Samsung S93 statt S94), gibt es dort keinen Preis, keinen DEAL und keinen Alarm, bis man sie beim aufgeklappten Gerät mit
   „Als …-Produkt übernehmen“ bestätigt. Automatisch gefundene Zuordnungen werden nicht als Produkt-URL gespeichert,
   sondern bei jeder Prüfung neu gesucht und über die EAN abgesichert.
 - **Neu suchen nach einer Woche:** Per Suche gefundene Zuordnungen werden wöchentlich erneuert, damit neue Angebote
@@ -72,7 +77,7 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - Optionaler Passwortschutz (HTTP Basic Auth) über `UI_PASSWORD`, mit Sperre nach wiederholten Fehlversuchen
   (10 innerhalb von 15 Minuten sperren die IP für 15 Minuten)
 - **Protokoll und Fortschritt:** Jeder Shop hat eine eigene Warteschlange – expert wartet nicht auf den
-  langsamen Euronics-Scan, neue Geräte werden sofort geprüft. Karten und Statusleiste zeigen den Fortschritt
+  langsamen Euronics-Scan, neue Geräte werden sofort geprüft. Preistabelle und Statusleiste zeigen den Fortschritt
   live („120/361 Filialen, bisher günstigster …“), das Protokoll (Button oben) zeigt, was gerade passiert,
   inklusive Drosselungen, Fehlern und ntfy-Versand. Dieselben Zeilen stehen im Docker-Log.
 
