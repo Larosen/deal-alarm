@@ -591,8 +591,7 @@
      "ean": "",
      "price": null,
      "available": false,
-     "detail": "",
-     "error": "Amazon blockiert die Anfragen (Captcha/Prüfseite/HTTP 503)",
+     "detail": "1 Angebotsart(en), keine passt zu den Filtern",
      "checked_at": "2026-11-29T10:05:00+01:00",
      "is_deal": false,
      "alerted": false,
@@ -642,11 +641,15 @@
      "price": null,
      "available": false,
      "detail": "",
-     "error": "Bei MediaMarkt nicht gefunden",
+     "error": "MediaMarkt führt EAN 8806096686102 nicht. Gefunden wurde „LG OLED65G66LS LG OLED evo TV G6 (Flat, 65 Zoll / 165 cm, QLED 4K, SMART TV)“ – falls das dasselbe Gerät ist (Händler-Variante), als MediaMarkt-Produkt übernehmen.",
      "checked_at": "2026-11-29T10:05:00+01:00",
      "is_deal": false,
      "alerted": false,
-     "alert_price": null
+     "alert_price": null,
+     "suggestion": {
+      "url": "https://www.mediamarkt.de/de/product/_lg-oled65g66ls-1.html",
+      "title": "LG OLED65G66LS LG OLED evo TV G6"
+     }
     },
     "mydealz": {
      "title": "",
@@ -667,15 +670,20 @@
      "price": null,
      "available": false,
      "detail": "",
-     "error": "Bei Saturn nicht gefunden",
+     "error": "Saturn führt EAN 8806096686102 nicht. Gefunden wurde „LG OLED65G66LS LG OLED evo TV G6 (Flat, 65 Zoll / 165 cm, QLED 4K, SMART TV)“ – falls das dasselbe Gerät ist (Händler-Variante), als Saturn-Produkt übernehmen.",
      "checked_at": "2026-11-29T10:05:00+01:00",
      "is_deal": false,
      "alerted": false,
-     "alert_price": null
+     "alert_price": null,
+     "suggestion": {
+      "url": "https://www.saturn.de/de/product/_lg-oled65g66ls-1.html",
+      "title": "LG OLED65G66LS LG OLED evo TV G6"
+     }
     }
    },
    "store_prices": {},
-   "history": []
+   "history": [],
+   "family": ""
   },
   {
    "id": "a5",

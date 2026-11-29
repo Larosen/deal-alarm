@@ -72,3 +72,30 @@ test("Link aus dem Alarm klappt das Gerät auf", async ({ page }) => {
   await expect(row).toBeFocused();
   await expect(page).toHaveURL(/\/$/);
 });
+
+test("Zellen zeigen Varianten-Hinweis und gefilterte Angebote verständlich", async ({ page }) => {
+  const lg = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  await expect(lg.locator("td.cell.warn").filter({ hasText: "andere Variante" })).toHaveCount(2);
+  await expect(lg.locator("td.cell").filter({ hasText: "gefiltert" })).toHaveCount(1);
+});
+
+test("Mit Modellreihe: alte Varianten-Rückfrage wird als automatisch erklärt", async ({ page }) => {
+  const lg = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  await lg.click();
+  const detail = page.locator("tr.detail:not([hidden])");
+  await expect(detail.getByRole("button", { name: "Als MediaMarkt-Produkt übernehmen" })).toBeVisible();
+  // Modellreihe eintragen
+  await detail.getByRole("button", { name: "Bearbeiten" }).click();
+  const dialog = page.locator("#watch-dialog");
+  await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).check();
+  await expect(dialog.locator("#family")).toHaveValue("OLED65G6");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(detail.getByRole("button", { name: "Als MediaMarkt-Produkt übernehmen" })).toHaveCount(0);
+  await expect(detail.locator(".s-note").first()).toContainText("Gehört zur Modellreihe OLED65G6");
+  // zurücksetzen (die Testdaten teilen sich alle Tests)
+  await detail.getByRole("button", { name: "Bearbeiten" }).click();
+  await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).uncheck();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(detail.getByRole("button", { name: "Als MediaMarkt-Produkt übernehmen" })).toBeVisible();
+});
