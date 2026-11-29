@@ -76,6 +76,10 @@ $("#btn-test-notify").addEventListener("click", async () => {
   try {
     await api("PUT", "/api/settings", readForm(settingsForm));
     const res = await api("POST", "/api/test-notify");
-    out.textContent = `Angenommen ✔ (${res.accepted})`;
+    // Ergebnis je Weg, damit ein kaputter Weg nicht hinter einem funktionierenden verschwindet
+    out.replaceChildren(...res.channels.map((c) => Object.assign(document.createElement("span"), {
+      className: `test-line ${c.ok ? "ok" : "fail"}`,
+      textContent: `${c.channel}: ${c.ok ? `angenommen ✔ (${c.info})` : `fehlgeschlagen – ${c.info}`}`,
+    })));
   } catch (e) { out.textContent = `Fehler: ${e.message}`; }
 });

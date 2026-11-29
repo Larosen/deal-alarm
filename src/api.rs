@@ -523,13 +523,25 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
         tags: &["white_check_mark"],
         app_link: crate::checker::app_link(&settings, None),
     };
-    match notifier::send(&app.client, &settings, message).await {
-        Ok(accepted) => Ok(Json(json!({"ok": true, "accepted": accepted}))),
-        Err(error) => {
-            crate::warn!("Testnachricht fehlgeschlagen: {error}");
-            Err((StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response())
-        }
+    // Jeder Kanal einzeln, damit ein funktionierender Weg einen kaputten nicht verdeckt
+    let results = notifier::send_each(&app.client, &settings, message).await;
+    if results.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Kein Benachrichtigungsweg eingerichtet – ntfy-Topic oder Home Assistant eintragen"}))).into_response());
     }
+    let channels: Vec<Value> = results
+        .iter()
+        .map(|(channel, r)| {
+            let name = match channel {
+                notifier::Channel::Ntfy => "ntfy",
+                notifier::Channel::HomeAssistant => "Home Assistant",
+            };
+            if let Err(e) = r {
+                crate::warn!("Testnachricht über {name} fehlgeschlagen: {e}");
+            }
+            json!({"channel": name, "ok": r.is_ok(), "info": r.as_ref().map_or_else(|e| e.clone(), |o| o.clone())})
+        })
+        .collect();
+    Ok(Json(json!({"ok": results.iter().any(|(_, r)| r.is_ok()), "channels": channels})))
 }
 
 /// Zeigt, welche Märkte mit den eingegebenen Einstellungen geprüft würden.

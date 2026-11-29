@@ -57,6 +57,50 @@ pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_
     Ok(ok.join(", "))
 }
 
+/// Verständlicher Grund, warum eine Adresse nicht erreichbar ist (Verbindung abgelehnt, keine Antwort, …).
+fn reach_error(base: &str, e: &reqwest::Error) -> String {
+    let mut chain = String::new();
+    let mut src: Option<&dyn std::error::Error> = std::error::Error::source(e);
+    while let Some(s) = src {
+        chain.push_str(&s.to_string().to_lowercase());
+        chain.push(' ');
+        src = s.source();
+    }
+    let why = if e.is_timeout() || chain.contains("timed out") {
+        "keine Antwort innerhalb von 20 Sekunden – IP-Adresse und Port prüfen"
+    } else if chain.contains("refused") {
+        "Verbindung abgelehnt – unter dieser Adresse läuft nichts auf dem Port (IP oder Port falsch?)"
+    } else if chain.contains("no route") || chain.contains("unreachable") {
+        "Adresse im Netz nicht erreichbar – IP-Adresse prüfen"
+    } else if chain.contains("dns") || chain.contains("resolve") || chain.contains("lookup") {
+        "Name nicht auflösbar – lieber die IP-Adresse eintragen"
+    } else if chain.contains("certificate") || chain.contains("tls") || chain.contains("ssl") {
+        "TLS-Fehler – bei einer lokalen Adresse http:// statt https:// verwenden"
+    } else {
+        "Verbindung fehlgeschlagen"
+    };
+    format!("{base} nicht erreichbar: {why}")
+}
+
+/// Ein Kanal für die Testnachricht: ntfy, Home Assistant oder beide.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Ntfy,
+    HomeAssistant,
+}
+
+/// Testnachricht über jeden eingerichteten Kanal einzeln: (Kanal, Ergebnis).
+pub async fn send_each(client: &reqwest::Client, settings: &Settings, msg: Message<'_>) -> Vec<(Channel, Result<String, String>)> {
+    let mut out = Vec::new();
+    if ntfy_configured(settings) {
+        out.push((Channel::Ntfy, send_ntfy(client, settings, &msg).await.map(|id| format!("Nachricht {id}"))));
+    }
+    if ha_configured(settings) {
+        out.push((Channel::HomeAssistant, send_home_assistant(client, settings, &msg).await));
+    }
+    out
+}
+
 /// Home Assistant: entweder ein Benachrichtigungsdienst über die REST-API (Langzeit-Token) oder ein Webhook,
 /// der eine Automation auslöst. Für die Companion-App werden Link und Knöpfe mitgeschickt.
 pub async fn send_home_assistant(client: &reqwest::Client, settings: &Settings, msg: &Message<'_>) -> Result<String, String> {
@@ -99,7 +143,7 @@ pub async fn send_home_assistant(client: &reqwest::Client, settings: &Settings, 
             format!("notify.{service}"),
         )
     };
-    let response = request.timeout(Duration::from_secs(20)).send().await.map_err(|e| format!("{base} nicht erreichbar ({e})"))?;
+    let response = request.timeout(Duration::from_secs(20)).send().await.map_err(|e| reach_error(base, &e))?;
     let status = response.status();
     if status == 401 || status == 403 {
         return Err(format!("HTTP {} – Langzeit-Zugriffstoken prüfen", status.as_u16()));
@@ -288,5 +332,15 @@ mod tests {
         let s = Settings { ntfy_server: "http://127.0.0.1:9".into(), ntfy_topic: "demo".into(), ha_url: bad, ha_token: "t".into(), ha_service: "mobile_app_x".into(), ..Default::default() };
         let err = send(&client, &s, msg()).await.unwrap_err();
         assert!(err.contains("ntfy:") && err.contains("notify.mobile_app_x"), "{err}");
+
+        // Nicht erreichbar: verständlicher Grund statt Rohtext
+        let s = Settings { ntfy_topic: String::new(), ha_url: "http://127.0.0.1:9".into(), ha_token: "t".into(), ha_service: "x".into(), ..Default::default() };
+        let err = send(&client, &s, msg()).await.unwrap_err();
+        assert!(err.contains("Verbindung abgelehnt"), "{err}");
+        // Test je Kanal: beide Ergebnisse einzeln
+        let s = Settings { ntfy_server: "http://127.0.0.1:9".into(), ntfy_topic: "demo".into(), ..s };
+        let each = send_each(&client, &s, msg()).await;
+        assert_eq!(each.len(), 2);
+        assert!(each.iter().all(|(_, r)| r.is_err()));
     }
 }
