@@ -166,10 +166,28 @@
   <div class="dialog-body">
     <h2 id="stores-title">Filialpreise</h2>
     <p id="stores-summary" class="muted"></p>
-    <label class="inline small"><input type="checkbox" id="stores-only-match" checked> Nur Angebote, die zu den Filtern passen</label>
+    <p id="stores-nearby" class="stores-nearby hidden"></p>
+    <div class="stores-tools">
+      <label class="grow">Suchen<input type="search" id="stores-search" placeholder="Filiale oder Ort" autocomplete="off"></label>
+      <label>Sortieren
+        <select id="stores-sort">
+          <option value="price">nach Preis</option>
+          <option value="distance">nach Entfernung</option>
+          <option value="checked">zuletzt geprüft</option>
+        </select>
+      </label>
+      <label id="stores-radius-wrap">Umkreis
+        <select id="stores-radius">
+          <option value="0">alle</option><option value="25">25 km</option><option value="50">50 km</option>
+          <option value="100">100 km</option><option value="200">200 km</option>
+        </select>
+      </label>
+      <label class="inline small"><input type="checkbox" id="stores-only-match" checked> Nur Angebote, die zu den Filtern des Geräts passen</label>
+    </div>
+    <p id="stores-count" class="muted small"></p>
     <div class="table-wrap">
       <table class="stores">
-        <thead><tr><th>#</th><th id="stores-head-name">Filiale</th><th class="num">Preis</th><th class="num">Versand</th><th class="num">Gesamt</th><th id="stores-head-extra">Bestand</th><th>geprüft</th></tr></thead>
+        <thead><tr><th id="stores-head-name">Filiale</th><th class="num" id="stores-head-distance">Entfernung</th><th class="num">Preis</th><th class="num">Versand</th><th class="num">Gesamt</th><th id="stores-head-extra">Bestand</th><th>geprüft</th></tr></thead>
         <tbody id="stores-body"></tbody>
       </table>
     </div>

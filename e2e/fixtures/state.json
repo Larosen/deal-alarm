@@ -227,7 +227,16 @@
      "checked_at": "2026-11-29T10:05:00+01:00",
      "is_deal": false,
      "alerted": false,
-     "alert_price": null
+     "alert_price": null,
+     "scan": {
+      "planned": 6,
+      "checked": 6,
+      "failed": 0,
+      "aborted": false,
+      "offers": 5,
+      "total": 6,
+      "known": 6
+     }
     },
     "expert": {
      "title": "",
@@ -300,7 +309,89 @@
      "alert_price": null
     }
    },
-   "store_prices": {},
+   "store_prices": {
+    "euronics": {
+     "meta": {},
+     "stores": {
+      "st1": {
+       "name": "EURONICS Pick & Go Tonhaus Melodie",
+       "checked": "@-2h",
+       "coordinates": null,
+       "offer": {
+        "price": 1679.0,
+        "shipping": null,
+        "total_price": 1679.0,
+        "online_stock": 0,
+        "store_stock": 1,
+        "on_display": false,
+        "distance_km": 412
+       }
+      },
+      "st2": {
+       "name": "EURONICS XXL Fürth",
+       "checked": "@-3h",
+       "coordinates": null,
+       "offer": {
+        "price": 1699.0,
+        "shipping": null,
+        "total_price": 1699.0,
+        "online_stock": 2,
+        "store_stock": 0,
+        "on_display": false,
+        "distance_km": 8
+       }
+      },
+      "st3": {
+       "name": "EURONICS Gabler Erlangen",
+       "checked": "@-1h",
+       "coordinates": null,
+       "offer": {
+        "price": 1689.0,
+        "shipping": null,
+        "total_price": 1689.0,
+        "online_stock": 0,
+        "store_stock": 1,
+        "on_display": false,
+        "distance_km": 21
+       }
+      },
+      "st4": {
+       "name": "EURONICS Bamberg Schmitt",
+       "checked": "@-5h",
+       "coordinates": null,
+       "offer": {
+        "price": 1749.0,
+        "shipping": null,
+        "total_price": 1749.0,
+        "online_stock": 0,
+        "store_stock": 1,
+        "on_display": false,
+        "distance_km": 58
+       }
+      },
+      "st5": {
+       "name": "EURONICS Hamburg Altona",
+       "checked": "@-200h",
+       "coordinates": null,
+       "offer": {
+        "price": 1659.0,
+        "shipping": null,
+        "total_price": 1659.0,
+        "online_stock": 0,
+        "store_stock": 1,
+        "on_display": false,
+        "distance_km": 610
+       }
+      },
+      "st6": {
+       "name": "EURONICS Nürnberg Süd",
+       "checked": "@-2h",
+       "coordinates": null,
+       "offer": null
+      }
+     }
+    }
+   },
    "history": []
   },
   {
