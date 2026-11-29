@@ -291,3 +291,6 @@ details.more[open] { display: flex; flex-direction: column; gap: 8px; }
 .board td.cell { position: relative; }
 .board td.cell .queue-mark { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
 .s-note { color: var(--muted); font-size: 13px; margin-right: 8px; }
+.test-line { display: block; }
+.test-line.ok { color: var(--deal); }
+.test-line.fail { color: var(--danger); }

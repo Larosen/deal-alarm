@@ -132,3 +132,19 @@ test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft",
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(row.locator(".dev-sub").first()).toContainText("EAN");
 });
+
+test("Testnachricht zeigt das Ergebnis je Benachrichtigungsweg", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator("input[name=ha_url]").fill("http://127.0.0.1:9");
+  await dialog.locator("input[name=ha_service]").fill("notify.mobile_app_test");
+  await dialog.locator("input[name=ha_token]").fill("x");
+  await dialog.getByRole("button", { name: "Testnachricht senden" }).click();
+  await expect(dialog.locator(".test-line")).toHaveCount(2, { timeout: 30000 });
+  await expect(dialog.locator(".test-line.fail").filter({ hasText: "ntfy" })).toHaveCount(1);
+  await expect(dialog.locator(".test-line.fail").filter({ hasText: "Home Assistant" })).toContainText("Verbindung abgelehnt");
+  // zurücksetzen
+  await dialog.locator("input[name=ha_url]").fill("");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+});

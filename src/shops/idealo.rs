@@ -30,12 +30,42 @@ pub const BASE: &str = "https://www.idealo.de";
 const STORE_ID: &str = "best";
 /// Drosselung mit Wartezeit (429/503) – 403 ist eine Ablehnung und wird gesondert behandelt
 const THROTTLE_STATUS: &[u16] = &[429, 503];
-/// Nach einer Ablehnung (HTTP 403) so lange keine Anfragen an idealo, um eine Sperre nicht zu verlängern
+/// Nach einer Ablehnung (HTTP 403) so lange keine Anfragen an idealo, um eine Sperre nicht zu verlängern.
+/// Lehnt idealo direkt nach einer Pause erneut ab, verdoppelt sie sich (3 → 6 → 12 → 24 Stunden).
 const BLOCK_PAUSE_HOURS: i64 = 3;
+const BLOCK_PAUSE_MAX_HOURS: i64 = 24;
 
-/// Ablehnungen je idealo-Basis (Tests nutzen eigene): (abgelehnt um, Pause bis)
-static BLOCKED: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)>>> =
-    OnceLock::new();
+type Time = chrono::DateTime<chrono::Local>;
+
+/// Ablehnung je idealo-Basis (Tests nutzen eigene): abgelehnt um, Pause bis, Ablehnungen in Folge
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Pause {
+    base_is_live: bool,
+    since: Time,
+    until: Time,
+    strikes: u32,
+}
+
+static BLOCKED: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Pause>>> = OnceLock::new();
+
+/// Die Pause für idealo.de wird im Datenordner gemerkt – sonst fragt ein Neustart (z. B. nach einem Update)
+/// sofort wieder an und verlängert die Sperre.
+fn pause_file() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("DATA_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "./data".into())).join("idealo-pause.json")
+}
+
+fn blocked_map() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Pause>> {
+    BLOCKED
+        .get_or_init(|| {
+            let mut map = std::collections::HashMap::new();
+            if let Some(p) = std::fs::read_to_string(pause_file()).ok().and_then(|t| serde_json::from_str::<Pause>(&t).ok()) {
+                map.insert(BASE.to_string(), p);
+            }
+            std::sync::Mutex::new(map)
+        })
+        .lock()
+        .unwrap()
+}
 
 /// Frühester Start der nächsten idealo-Abfrage je Basis (Mindestabstand zwischen Geräten)
 static NEXT_CHECK: OnceLock<std::sync::Mutex<std::collections::HashMap<String, chrono::DateTime<chrono::Local>>>> = OnceLock::new();
@@ -50,16 +80,27 @@ fn reserve_slot(base: &str, interval_minutes: i64) -> std::time::Duration {
     (start - now).to_std().unwrap_or_default()
 }
 
-fn blocked_until(base: &str) -> Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> {
-    let map = BLOCKED.get_or_init(Default::default).lock().unwrap();
-    map.get(base).copied().filter(|(_, until)| *until > chrono::Local::now())
+fn blocked_until(base: &str) -> Option<(Time, Time)> {
+    blocked_map().get(base).filter(|p| p.until > chrono::Local::now()).map(|p| (p.since, p.until))
 }
 
-fn set_blocked(base: &str) -> chrono::DateTime<chrono::Local> {
+fn set_blocked(base: &str) -> Time {
     let now = chrono::Local::now();
-    let until = now + chrono::Duration::hours(BLOCK_PAUSE_HOURS);
-    BLOCKED.get_or_init(Default::default).lock().unwrap().insert(base.to_string(), (now, until));
-    until
+    let mut map = blocked_map();
+    // Erneut abgelehnt innerhalb eines Tages nach der letzten Pause: doppelt so lange warten
+    let strikes = match map.get(base) {
+        Some(p) if now - p.until < chrono::Duration::hours(24) => p.strikes + 1,
+        _ => 1,
+    };
+    let hours = (BLOCK_PAUSE_HOURS << (strikes - 1).min(4)).min(BLOCK_PAUSE_MAX_HOURS);
+    let pause = Pause { base_is_live: base == BASE, since: now, until: now + chrono::Duration::hours(hours), strikes };
+    map.insert(base.to_string(), pause);
+    if base == BASE {
+        if let Ok(text) = serde_json::to_string(&pause) {
+            let _ = std::fs::write(pause_file(), text);
+        }
+    }
+    pause.until
 }
 
 fn paused_error(since: chrono::DateTime<chrono::Local>, until: chrono::DateTime<chrono::Local>) -> CheckError {
@@ -416,6 +457,10 @@ impl Source for Idealo {
     ) -> Result<(ShopResult, StoreState), CheckError> {
         // Mindestabstand zwischen zwei Geräten (Einstellung „idealo: Abstand“) – die idealo-Warteschlange
         // wartet hier, die anderen Shops laufen unabhängig weiter
+        // Pausiert (Ablehnung): sofort melden statt erst den Abstand abzuwarten
+        if let Some((since, until)) = blocked_until(&self.base) {
+            return Err(paused_error(since, until));
+        }
         let wait = reserve_slot(&self.base, settings.idealo_interval_minutes);
         if !wait.is_zero() {
             let at = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_default();
@@ -551,6 +596,19 @@ impl Source for Idealo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_rejection_doubles_the_pause() {
+        let base = "http://pause-test.invalid";
+        let first = set_blocked(base);
+        let hours = |t: Time| ((t - chrono::Local::now()).num_minutes() as f64 / 60.0).round() as i64;
+        assert_eq!(hours(first), 3);
+        assert_eq!(hours(set_blocked(base)), 6);
+        assert_eq!(hours(set_blocked(base)), 12);
+        assert_eq!(hours(set_blocked(base)), 24);
+        assert_eq!(hours(set_blocked(base)), 24, "höchstens ein Tag");
+        assert!(blocked_until(base).is_some());
+    }
     use crate::storage::SourceConfig;
     use axum::{extract::Query, response::Html, routing::get, Router};
     use std::collections::HashMap;
