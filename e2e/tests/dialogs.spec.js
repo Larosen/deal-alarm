@@ -55,3 +55,14 @@ test("Protokoll öffnet sich und lässt sich auf Warnungen filtern", async ({ pa
   await dialog.getByLabel("Nur Warnungen und Fehler").check();
   for (const row of await dialog.locator(".log-line.info").all()) await expect(row).toBeHidden();
 });
+
+test("Einstellungen: Adresse der Oberfläche wird gespeichert", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator("input[name=public_url]").fill("https://deals.example.org/");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("input[name=public_url]")).toHaveValue("https://deals.example.org");
+});

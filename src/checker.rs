@@ -39,29 +39,80 @@ pub fn evaluate(watch: &Watch, result: &mut ShopResult, previous: Option<&ShopRe
     should_alert
 }
 
+/// Link auf die Oberfläche (aus „Adresse der Oberfläche“), optional direkt zu einem Gerät.
+pub fn app_link(settings: &Settings, watch_id: Option<&str>) -> Option<String> {
+    let base = settings.public_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return None;
+    }
+    Some(match watch_id {
+        Some(id) => format!("{base}/#geraet={id}"),
+        None => format!("{base}/"),
+    })
+}
+
+/// Titel und Text des Dealalarms: Preis, Ersparnis zum Wunschpreis, Fundort und Vergleich mit den anderen Shops.
+pub fn deal_text(watch: &Watch, shop: &str, label: &str, result: &ShopResult, labels: &dyn Fn(&str) -> String) -> (String, String) {
+    let name = if !watch.name.is_empty() { watch.name.as_str() } else if !result.title.is_empty() { result.title.as_str() } else { "Gerät" };
+    let price = result.price.unwrap_or(0.0);
+    let title = format!("{name}: {} bei {label}", format_price(price));
+    let mut lines = Vec::new();
+    let saved = watch.target_price - price;
+    if saved >= 0.005 {
+        let percent = if watch.target_price > 0.0 { saved / watch.target_price * 100.0 } else { 0.0 };
+        lines.push(format!(
+            "{} ({} %) unter deinem Wunschpreis von {}",
+            format_price(saved),
+            format!("{percent:.1}").replace('.', ","),
+            format_price(watch.target_price)
+        ));
+    } else {
+        lines.push(format!("Genau dein Wunschpreis von {}", format_price(watch.target_price)));
+    }
+    if !result.title.is_empty() && result.title != name {
+        lines.push(result.title.clone());
+    }
+    if !result.detail.trim().is_empty() {
+        lines.push(result.detail.trim().to_string());
+    }
+    // Vergleich mit dem nächstbesten aktuellen Preis der anderen Shops
+    let next = watch
+        .results
+        .iter()
+        .filter(|(id, r)| id.as_str() != shop && r.error.is_none())
+        .filter_map(|(id, r)| r.price.map(|p| (p, id.as_str())))
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    match next {
+        Some((other, id)) if other > price + 0.005 => {
+            lines.push(format!("Nächstbester Shop: {} für {} ({} mehr)", labels(id), format_price(other), format_price(other - price)));
+        }
+        Some((other, id)) if other < price - 0.005 => {
+            lines.push(format!("Noch günstiger: {} für {}", labels(id), format_price(other)));
+        }
+        _ => {}
+    }
+    (title, lines.join("\n"))
+}
+
 async fn notify_deal(
     client: &reqwest::Client,
     settings: &Settings,
     watch: &Watch,
+    shop: &str,
     label: &str,
     result: &ShopResult,
 ) -> Result<String, String> {
-    let name = if !watch.name.is_empty() { watch.name.as_str() } else if !result.title.is_empty() { result.title.as_str() } else { "Gerät" };
-    let title = if result.title.is_empty() { name } else { result.title.as_str() };
-    let message = format!(
-        "{title}\nPreis: {} (Wunschpreis {})\n{}",
-        format_price(result.price.unwrap_or(0.0)),
-        format_price(watch.target_price),
-        result.detail
-    );
+    let labels = |id: &str| shops::get(id).map_or_else(|| id.to_string(), |s| s.label().to_string());
+    let (title, message) = deal_text(watch, shop, label, result, &labels);
     notifier::send(
         client,
         settings,
         notifier::Message {
-            title: &format!("Dealalarm: {name} bei {label}"),
-            message: message.trim(),
+            title: &title,
+            message: &message,
             click: Some(&result.url),
             tags: &["rotating_light", "moneybag"],
+            app_link: app_link(settings, Some(&watch.id)),
         },
     )
     .await
@@ -144,7 +195,7 @@ pub async fn check_shop(
         let sent = notifier::send(
             client,
             settings,
-            notifier::Message { title: &format!("Deal-Alarm: {label} gestört"), message: &message, click: None, tags: &["warning"] },
+            notifier::Message { title: &format!("Deal-Alarm: {label} gestört"), message: &message, click: None, tags: &["warning"], app_link: app_link(settings, None) },
         )
         .await;
         match sent {
@@ -159,7 +210,7 @@ pub async fn check_shop(
     }
 
     if evaluate(&watch, &mut result, previous.as_ref()) {
-        match notify_deal(client, settings, &watch, label, &result).await {
+        match notify_deal(client, settings, &watch, shop, label, &result).await {
             Ok(message_id) => {
                 result.notified_at = Some(result.checked_at.clone());
                 crate::info!("{label} · {name}: Dealalarm gesendet ({:.2} €, ntfy-ID {message_id})", result.price.unwrap_or(0.0));
@@ -428,6 +479,36 @@ mod tests {
 
     fn priced(price: Option<f64>) -> ShopResult {
         ShopResult { price, available: price.is_some(), ..Default::default() }
+    }
+
+    #[test]
+    fn deal_text_names_savings_place_and_next_best_shop() {
+        let mut w = Watch { name: "Samsung S94H 65\"".into(), id: "w1".into(), ..watch(1400.0) };
+        w.results.insert("euronics".into(), priced(Some(1679.0)));
+        w.results.insert("amazon".into(), ShopResult { error: Some("gesperrt".into()), ..priced(Some(999.0)) });
+        let result = ShopResult { detail: "THEINER Vilshofen, versandfähig".into(), title: "Samsung GQ65S94HAEXZG".into(), ..priced(Some(1379.0)) };
+        let labels = |id: &str| if id == "euronics" { "Euronics".to_string() } else { id.to_string() };
+        let (title, text) = deal_text(&w, "expert", "expert", &result, &labels);
+        assert_eq!(title, "Samsung S94H 65\": 1.379,00 € bei expert");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "21,00 € (1,5 %) unter deinem Wunschpreis von 1.400,00 €");
+        assert_eq!(lines[1], "Samsung GQ65S94HAEXZG");
+        assert_eq!(lines[2], "THEINER Vilshofen, versandfähig");
+        // Amazon mit Fehler zählt nicht für den Vergleich
+        assert_eq!(lines[3], "Nächstbester Shop: Euronics für 1.679,00 € (300,00 € mehr)");
+
+        // genau der Wunschpreis, kein anderer Shop
+        let (_, text) = deal_text(&watch(500.0), "expert", "expert", &priced(Some(500.0)), &labels);
+        assert_eq!(text, "Genau dein Wunschpreis von 500,00 €");
+    }
+
+    #[test]
+    fn app_link_only_with_public_url() {
+        let mut s = Settings::default();
+        assert_eq!(app_link(&s, Some("w1")), None);
+        s.public_url = "https://deals.example.org/".into();
+        assert_eq!(app_link(&s, Some("w1")).unwrap(), "https://deals.example.org/#geraet=w1");
+        assert_eq!(app_link(&s, None).unwrap(), "https://deals.example.org/");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Deal-Alarm Oberfläche – Modul „main“
 import { $, api } from "./core.js";
-import { render } from "./board.js";
+import { expanded, render, rowCache, saveExpanded } from "./board.js";
 import { buildSourceFields, openWatchDialog } from "./watch.js";
 // Module mit eigenen Knöpfen im Kopf: werden für ihre Ereignis-Anbindung geladen
 import "./settings.js";
@@ -25,9 +25,20 @@ export async function load() {
     $("#brand-version").title = `Programmstand ${b.version}, Commit ${b.commit}${b.built ? `, gebaut ${b.built}` : ""}`;
   }
   render();
+  if (location.hash.startsWith("#geraet=")) openFromLink(decodeURIComponent(location.hash.slice(8)));
   clearTimeout(pollTimer);
   pollTimer = setTimeout(load, state.scheduler.running ? 3000 : 30000);
 }
+
+// Link aus dem Alarm (…/#geraet=<id>): Gerät aufklappen und hinscrollen, danach den Anker entfernen
+function openFromLink(id) {
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!state.watches.some((w) => w.id === id)) return;
+  if (!expanded.has(id)) { expanded.add(id); saveExpanded(); render(); }
+  const row = rowCache.get(id)?.rows[0];
+  if (row) { row.scrollIntoView({ block: "center" }); row.focus({ preventScroll: true }); }
+}
+window.addEventListener("hashchange", () => { if (location.hash.startsWith("#geraet=")) openFromLink(decodeURIComponent(location.hash.slice(8))); });
 
 // ---------- Allgemein ----------
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));

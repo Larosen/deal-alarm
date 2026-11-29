@@ -63,3 +63,12 @@ test("lädt nur eigene Dateien, Schriften kommen vom eigenen Server", async ({ p
   expect(await page.evaluate(() => [...document.fonts].some((f) => f.family.includes("IBM Plex Sans") && f.status === "loaded"))).toBe(true);
   expect(foreign).toEqual([]);
 });
+
+test("Link aus dem Alarm klappt das Gerät auf", async ({ page }) => {
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/#geraet=a4");
+  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect(row).toBeFocused();
+  await expect(page).toHaveURL(/\/$/);
+});

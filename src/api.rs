@@ -428,6 +428,12 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if settings.interval_minutes < 15 {
         return Err(ApiError::bad("Intervall muss mindestens 15 Minuten betragen"));
     }
+    let mut settings = settings;
+    settings.public_url = settings.public_url.trim().trim_end_matches('/').to_string();
+    let url = settings.public_url.to_lowercase();
+    if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ApiError::bad("Adresse der Oberfläche muss mit https:// oder http:// beginnen"));
+    }
     app.storage.set_settings(settings);
     app.scheduler.reschedule();
     Ok(Json(json!({"ok": true})))
@@ -490,6 +496,7 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
         message: "Wenn du das liest, funktionieren die Benachrichtigungen. 🎉",
         click: None,
         tags: &["white_check_mark"],
+        app_link: crate::checker::app_link(&settings, None),
     };
     match notifier::send(&app.client, &settings, message).await {
         Ok(id) => {
@@ -771,6 +778,10 @@ mod tests {
         assert_eq!(h.storage.get_settings().plz, "20095");
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 5})), None).await;
         assert_eq!((status.as_u16(), err["error"].as_str().unwrap()), (400, "Intervall muss mindestens 15 Minuten betragen"));
+        let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": "deals.example.org"})), None).await;
+        assert_eq!(status, 400, "{err}");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": " https://deals.example.org/ "})), None).await;
+        assert_eq!(h.storage.get_settings().public_url, "https://deals.example.org");
         let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": "x"})), None).await;
         assert_eq!(status, 400);
     }

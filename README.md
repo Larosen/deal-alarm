@@ -178,7 +178,12 @@ Authentifizierung von Pangolin nutzen.
 3. Dasselbe Topic in den Einstellungen eintragen. Für einen eigenen Server mit Zugriffsschutz
    Server-URL und Access-Token angeben.
 
-Der Dealalarm enthält Gerät, Preis, Wunschpreis und Filiale. Ein Tipp auf die Nachricht öffnet das Angebot.
+Der Dealalarm nennt Gerät, Preis und Shop, die Ersparnis zum Wunschpreis in Euro und Prozent, Filiale bzw.
+Verkäufer und den nächstbesten Preis bei den anderen Shops. Ein Tipp auf die Nachricht öffnet das Angebot.
+
+Ist in den Einstellungen die **Adresse dieser Oberfläche** eingetragen (z. B. `https://deals.example.org`),
+bekommt jeder Alarm zusätzlich den Knopf „Deal-Alarm öffnen“. Er öffnet die Preistabelle mit dem Gerät
+aufgeklappt (`…/#geraet=<id>`). Zugangsdaten stehen nie in der Nachricht.
 
 ## Hinweise
 
