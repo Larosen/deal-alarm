@@ -54,6 +54,17 @@ pub struct Article {
     pub price: Option<f64>,
 }
 
+/// Produkt-URL zu einer Artikelnummer aus den gemerkten Artikelnummern.
+fn listings_arc_url(listings: &Value, webcode: &str) -> Option<String> {
+    listings.get(webcode).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Wofür die gemerkten Artikelnummern gelten: Artikel und Modellreihe (ändert sich eins, wird neu gesucht).
+fn listings_key(product: &Article, family: &str) -> String {
+    let family = family.trim();
+    if family.is_empty() { product.webcode.clone() } else { format!("{}|{}", product.webcode, family.to_uppercase()) }
+}
+
 pub struct Expert {
     api: String,
     limiter_name: String,
@@ -322,18 +333,26 @@ impl Expert {
     /// Alle Webcodes, unter denen expert denselben Artikel (gleiche EAN) führt – {webcode: URL}.
     ///
     /// expert listet einen Artikel teils mehrfach mit unterschiedlichen Preisen.
-    pub async fn find_listings(&self, product: &Article) -> BTreeMap<String, String> {
+    /// Alle Artikelnummern des Geräts: gleiche EAN unter anderer Nummer und – mit Modellreihe („alle Varianten“) –
+    /// jede Variante der Reihe (z. B. OLED65G66LS, G68LW, G69LS). Jede Filiale wird dann für alle geprüft.
+    pub async fn find_listings(&self, product: &Article, family: &str) -> BTreeMap<String, String> {
         let mut listings = BTreeMap::from([(product.webcode.clone(), product.url.clone())]);
-        if product.ean.is_empty() {
+        let family_term = super::family::search_term(family);
+        if product.ean.is_empty() && family_term.is_none() {
             return listings;
         }
-        if let Ok(hits) = self.search_articles(&product.title).await {
+        let mut terms = vec![product.title.clone()];
+        terms.extend(family_term);
+        for term in terms {
+            let Ok(hits) = self.search_articles(&term).await else { continue }; // Zusatzsuche ist optional
             for hit in hits {
-                if hit.ean == product.ean && !hit.webcode.is_empty() && !hit.url.is_empty() {
+                let same = !product.ean.is_empty() && hit.ean == product.ean;
+                let variant = super::family::matches(family, &format!("{} {}", hit.title, hit.mpn));
+                if (same || variant) && !hit.webcode.is_empty() && !hit.url.is_empty() {
                     listings.entry(hit.webcode).or_insert(hit.url);
                 }
             }
-        } // Zusatzsuche ist optional
+        }
         listings
     }
 
@@ -556,13 +575,13 @@ impl Source for Expert {
         let cached: Option<BTreeMap<String, String>> = state
             .meta
             .get("listings")
-            .filter(|_| state.meta_str("listings_for") == Some(product.webcode.as_str()))
+            .filter(|_| state.meta_str("listings_for") == Some(listings_key(&product, &watch.family).as_str()))
             .filter(|_| state.meta_str("listings_at").is_some_and(|t| crate::util::age_hours(t) < 24.0))
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .filter(|m: &BTreeMap<String, String>| m.contains_key(&product.webcode));
         let (listings, listings_at) = match cached {
             Some(m) => (m, state.meta_str("listings_at").unwrap_or_default().to_string()),
-            None => (self.find_listings(&product).await, crate::util::now_iso()),
+            None => (self.find_listings(&product, &watch.family).await, crate::util::now_iso()),
         };
         let webcodes: Vec<String> = listings.keys().cloned().collect(); // BTreeMap: sortiert
         // Filialstatus gilt nur für diese Artikel
@@ -599,6 +618,13 @@ impl Source for Expert {
         if webcodes.len() > 1 {
             detail.push_str(&format!(" · {} expert-Artikelnummern", webcodes.len()));
         }
+        // Günstigstes Angebot von einer anderen Variante der Modellreihe: dazuschreiben, welche
+        if let Some(note) = best.and_then(|b| {
+            let url = b.webcode.as_ref().and_then(|w| listings_arc_url(&listings_json, w)).or_else(|| b.url.clone()).unwrap_or_default();
+            super::family::variant_note(&watch.family, &watch.name, b.title.as_deref().unwrap_or(""), &url)
+        }) {
+            detail = format!("{note} · {detail}");
+        }
         let result = ShopResult {
             title: product.title.clone(),
             url: best.and_then(|b| b.url.clone()).unwrap_or_else(|| product.url.clone()),
@@ -612,7 +638,7 @@ impl Source for Expert {
         state.meta.insert("webcodes".into(), json!(webcodes));
         state.meta.insert("product_url".into(), json!(product.url));
         state.meta.insert("listings".into(), listings_json);
-        state.meta.insert("listings_for".into(), json!(product.webcode));
+        state.meta.insert("listings_for".into(), json!(listings_key(&product, &watch.family)));
         state.meta.insert("listings_at".into(), json!(listings_at));
         Ok((result, state))
     }
@@ -724,7 +750,7 @@ mod tests {
         let product = expert.resolve("4006381333931").await.unwrap();
         assert_eq!(product.webcode, "111");
         assert!(product.url.ends_with("/p/111-tool.html"));
-        let listings = expert.find_listings(&product).await;
+        let listings = expert.find_listings(&product, "").await;
         assert_eq!(listings.keys().collect::<Vec<_>>(), ["111", "222"]);
         assert!(matches!(expert.resolve("0000000000000").await, Err(ResolveError::NotFound(_))));
     }

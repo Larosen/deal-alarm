@@ -86,7 +86,8 @@ export function updateSourceSummaries() {
     if (!on) parts.push("wird nicht geprüft");
     else {
       active++;
-      parts.push(query ? shorten(query) : ean ? "sucht über die EAN" : "sucht über den Namen");
+      const fam = $("#family-on").checked ? $("#family").value.trim().toUpperCase() : "";
+      parts.push((query ? shorten(query) : ean ? "sucht über die EAN" : "sucht über den Namen") + (fam && !query ? ` und alle ${fam}-Varianten` : ""));
       if (changed) parts.push(changed === 1 ? "1 Option geändert" : `${changed} Optionen geändert`);
       const r = editing && editing.results && editing.results[src.id];
       if (r && r.price != null && !r.error) parts.push(`zuletzt ${euro(r.price)}`);
@@ -151,6 +152,8 @@ export function openWatchDialog(w) {
   const values = { ...WATCH_DEFAULTS, ...(w || {}) };
   if (w) values.target_price = Number(w.target_price).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   fillForm(watchForm, values);
+  $("#family-on").checked = !!(w && w.family);
+  updateFamilyUi();
   fillSourceFields(w);
   setReference(bestResultPrice(w));
   updatePlzHints();
@@ -168,6 +171,7 @@ export function openWatchDialog(w) {
 watchForm.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const values = { ...readForm(watchForm), sources: readSourceFields() };
+  if (!$("#family-on").checked) values.family = "";
   const id = values.id;
   delete values.id;
   // Dasselbe Gerät (gleiche EAN) schon in der Watchlist? Doppelt prüfen kostet die doppelten Anfragen.
@@ -381,3 +385,26 @@ function setAllSources(on) {
   for (const box of document.querySelectorAll('#source-fields [data-field="enabled"]')) box.checked = on;
   updateSourceSummaries();
 }
+
+// ---------- Modellreihe („alle Varianten“) ----------
+const familyInput = $("#family");
+function updateFamilyUi() {
+  const on = $("#family-on").checked;
+  $("#family-fields").classList.toggle("hidden", !on);
+  familyInput.required = on;
+  const f = familyInput.value.trim().toUpperCase();
+  $("#family-hint").textContent = !on ? ""
+    : f ? `Zählt jede Variante, deren Modellnummer ${f} enthält – z. B. Fuß- oder Wandversion und Länderkürzel. Andere Größen und Serien zählen nicht.`
+    : "Für diesen Namen gibt es keinen Vorschlag. Bitte die Modellreihe mit Größe eintragen, z. B. OLED65G6 oder GQ65S95H.";
+  updateSourceSummaries();
+}
+async function suggestFamily() {
+  const text = [watchForm.elements.name.value, ...Object.values(editing?.results || {}).map((r) => r.title || "")].join(" ");
+  try {
+    const res = await api("GET", `/api/family?text=${encodeURIComponent(text)}`);
+    if (res.family && !familyInput.value.trim()) familyInput.value = res.family;
+  } catch { /* ohne Vorschlag */ }
+  updateFamilyUi();
+}
+$("#family-on").addEventListener("change", () => { if ($("#family-on").checked && !familyInput.value.trim()) suggestFamily(); else updateFamilyUi(); });
+familyInput.addEventListener("input", updateFamilyUi);

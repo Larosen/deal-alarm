@@ -179,6 +179,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/fonts/{name}", get(font_file))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
+        .route("/api/family", get(family_suggestion))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
         .route("/api/watches", post(create_watch))
         .route("/api/watches/{id}", put(edit_watch).delete(remove_watch))
@@ -295,6 +296,16 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
     }
     if let Some(v) = body.get("enabled") {
         watch.enabled = truthy(v);
+    }
+    if let Some(v) = body.get("family") {
+        let family = text_of(v).trim().to_uppercase();
+        let core: String = family.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if !family.is_empty() && core.len() < shops::family::MIN_LEN {
+            return Err(ApiError::bad(format!(
+                "Die Modellreihe „{family}“ ist zu kurz – bitte mit Größe angeben, z. B. OLED65G6 oder GQ65S95H"
+            )));
+        }
+        watch.family = family;
     }
     if let Some(v) = body.get("target_price") {
         watch.target_price = number_of(v).map_err(|_| ApiError::bad("Bitte einen gültigen Wunschpreis eingeben, z. B. 199,00"))?;
@@ -490,6 +501,12 @@ async fn check_now(State(app): State<AppState>, request: Request) -> Result<(Sta
     let watch_id = body.get("watch_id").and_then(Value::as_str);
     app.engine.run_all(watch_id);
     Ok((StatusCode::ACCEPTED, Json(json!({"ok": true}))))
+}
+
+/// Vorschlag für die Modellreihe zu einem Gerätenamen bzw. Produkttitel (`?text=…`).
+async fn family_suggestion(Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let text = q.get("text").map(String::as_str).unwrap_or("");
+    Ok(Json(json!({"family": shops::family::suggest(text)})))
 }
 
 async fn logs(Query(q): Query<HashMap<String, String>>) -> ApiResult {
@@ -809,6 +826,25 @@ mod tests {
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&good)).await.0, 200);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&bad)).await.0, 401);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some("Basic !!!")).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn family_is_suggested_saved_and_checked() {
+        let h = harness(None);
+        let (_, v) = call(&h.app, "GET", "/api/family?text=LG%20OLED65G68LW%20evo", None, None).await;
+        assert_eq!(v["family"], "OLED65G6");
+        let (_, v) = call(&h.app, "GET", "/api/family?text=Apple%20AirPods%20Pro%203", None, None).await;
+        assert!(v["family"].is_null());
+        let mut body = new_watch_body();
+        body["family"] = json!(" oled65g6 ");
+        let (status, created) = call(&h.app, "POST", "/api/watches", Some(body.clone()), None).await;
+        assert_eq!(status, 201, "{created}");
+        let id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(h.storage.get_watch(&id).unwrap().family, "OLED65G6");
+        let (status, err) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": "G6"})), None).await;
+        assert_eq!(status, 400, "{err}");
+        call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": ""})), None).await;
+        assert_eq!(h.storage.get_watch(&id).unwrap().family, "");
     }
 
     #[tokio::test]

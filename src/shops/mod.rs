@@ -9,6 +9,7 @@ pub mod amazon;
 pub mod common;
 pub mod euronics;
 pub mod expert;
+pub mod family;
 #[cfg(test)]
 mod fixtures;
 pub mod idealo;
@@ -85,10 +86,21 @@ pub struct Hit {
 ///
 /// Gehört sie zu einer anderen EAN und hat der Nutzer das nicht als Händler-Variante bestätigt,
 /// gibt es keinen Preis (also weder DEAL noch Alarm), sondern einen Vorschlag zum Bestätigen.
+/// Gerätename für Such-Caches: mit Modellreihe, damit eine geänderte Reihe neu gesucht wird.
+pub fn search_identity(watch: &Watch) -> String {
+    let (name, family) = (watch.name.trim(), watch.family.trim());
+    if family.is_empty() { name.to_string() } else { format!("{name} [{}]", family.to_uppercase()) }
+}
+
+/// Gehört ein Treffer zur Modellreihe des Geräts („alle Varianten“)? Ohne Modellreihe: nein.
+pub fn family_fits(watch: &Watch, title: &str) -> bool {
+    family::matches(&watch.family, title)
+}
+
 pub fn check_entered_variant(watch: &Watch, shop: &str, label: &str, url: &str, title: &str, found_ean: &str) -> Result<(), crate::model::CheckError> {
     let ean = watch.ean.trim();
     let found = found_ean.trim();
-    if ean.is_empty() || found.is_empty() || euronics::same_ean(ean, found) || watch.source(shop).variant_confirmed() {
+    if ean.is_empty() || found.is_empty() || euronics::same_ean(ean, found) || watch.source(shop).variant_confirmed() || family_fits(watch, title) {
         return Ok(());
     }
     Err(crate::model::CheckError::Lookup {

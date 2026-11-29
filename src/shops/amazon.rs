@@ -420,7 +420,7 @@ impl Amazon {
         let term = if query.is_empty() { watch.ean.trim().to_string() } else { query };
         state.meta_str("asin").is_some()
             && state.meta_str("search_term") == Some(term.as_str())
-            && state.meta_str("search_name") == Some(watch.name.trim())
+            && state.meta_str("search_name") == Some(super::search_identity(watch).as_str())
             && state.meta_str("resolved_at").is_none_or(|t| age_hours(t) < REDISCOVER_HOURS)
     }
 
@@ -620,7 +620,7 @@ impl Source for Amazon {
         if watch.source("amazon").query.trim().is_empty() {
             new_state.meta.insert("search_term".into(), json!(watch.ean.trim()));
         }
-        new_state.meta.insert("search_name".into(), json!(watch.name.trim()));
+        new_state.meta.insert("search_name".into(), json!(super::search_identity(watch)));
         // Zeitpunkt der Zuordnung bleibt, solange dieselbe ASIN gilt (danach wird neu gesucht)
         let resolved_at = new_state.meta_str("resolved_at").filter(|_| from_cache).map(str::to_string).unwrap_or_else(now_iso);
         new_state.meta.insert("resolved_at".into(), json!(resolved_at));

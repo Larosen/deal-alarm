@@ -177,7 +177,7 @@ impl MediaSaturn {
 
     fn cache_key(&self, watch: &Watch) -> String {
         let q = watch.source(self.id).query.trim().to_string();
-        format!("{}|{}", if q.is_empty() { watch.ean.trim().to_string() } else { q }, watch.name.trim())
+        format!("{}|{}", if q.is_empty() { watch.ean.trim().to_string() } else { q }, super::search_identity(watch))
     }
 
     fn cached(&self, watch: &Watch, state: &StoreState) -> bool {
@@ -203,6 +203,8 @@ impl MediaSaturn {
             return Err(CheckError::Other(format!("Keine {label}-URL, EAN oder Gerätename hinterlegt")));
         }
         let mut suggestion: Option<(String, String)> = None;
+        // „Alle Varianten“: erste gefundene Variante der Modellreihe, falls die EAN selbst fehlt
+        let mut family_hit: Option<String> = None;
         let mut tried = vec![];
         if !term.is_empty() {
             tried.push(term.clone());
@@ -216,6 +218,9 @@ impl MediaSaturn {
                     let Some(product) = self.product(limiter, &hit.url).await? else { continue };
                     if same_ean(&product.gtin, &ean) {
                         return Ok((self.rebase(&hit.url), Confidence::Ean));
+                    }
+                    if family_hit.is_none() && (super::family_fits(watch, &product.name) || super::family_fits(watch, &hit.name)) {
+                        family_hit = Some(self.rebase(&hit.url));
                     }
                     if suggestion.is_none() && !is_bundle(&hit.name, &watch.name) {
                         suggestion = Some((self.rebase(&hit.url), hit.name.clone()));
@@ -235,12 +240,19 @@ impl MediaSaturn {
             match self.product(limiter, &hit.url).await? {
                 Some(p) if same_ean(&p.gtin, &ean) => return Ok((self.rebase(&hit.url), Confidence::Ean)),
                 Some(p) if p.gtin.is_empty() && score >= NAME_MATCH_MIN => return Ok((self.rebase(&hit.url), Confidence::Name)),
+                Some(p) if family_hit.is_none() && (super::family_fits(watch, &p.name) || super::family_fits(watch, &hit.name)) => {
+                    family_hit = Some(self.rebase(&hit.url));
+                }
                 _ => {
                     if suggestion.is_none() {
                         suggestion = Some((self.rebase(&hit.url), hit.name.clone()));
                     }
                 }
             }
+        }
+        if let Some(url) = family_hit {
+            crate::info!("{label} · {}: Variante der Modellreihe {} zugeordnet ({url})", watch.name, watch.family);
+            return Ok((url, Confidence::Name));
         }
         match suggestion {
             Some((url, title)) if name_match(&watch.name, &title) >= NAME_MATCH_MIN => Err(CheckError::Lookup {
@@ -463,5 +475,23 @@ mod tests {
         let hit = mm.locate(&watch("", TV_EAN, TV_NAME), &settings()).await.unwrap().unwrap();
         assert_eq!(hit.confidence, Confidence::Ean);
         assert!(mm.matches_input(&format!("https://www.mediamarkt.de{TV_URL_PATH}")) && !mm.matches_input("https://www.saturn.de/de/product/_x-1.html"));
+    }
+
+    #[tokio::test]
+    async fn other_variant_needs_confirmation_unless_all_variants_are_wanted() {
+        let base = serve().await;
+        let mm = MediaSaturn::new("mediamarkt", "MediaMarkt", "mediamarkt.de", &base);
+        let mut reporter = crate::activity::ScanReporter::new("mm-test", "MediaMarkt", "x", None);
+        // Gerät ist die AT-Variante mit eigener EAN, MediaMarkt führt nur GQ65S95HFTXZG
+        let variant = watch("", "8806099999999", "Samsung GQ65S95HATXZG");
+        let err = mm.check(&variant, &settings(), StoreState::default(), &mut reporter).await.unwrap_err();
+        assert!(matches!(err, CheckError::Lookup { .. }), "{err:?}");
+        // Mit Modellreihe: dieselbe Reihe zählt sofort
+        let all = Watch { family: "GQ65S95H".into(), ..variant };
+        let (result, _) = mm.check(&all, &settings(), StoreState::default(), &mut reporter).await.unwrap();
+        assert_eq!(result.price, Some(1699.0));
+        // andere Reihe zählt auch mit Modellreihe nicht
+        let other = Watch { family: "GQ65S94H".into(), ..watch("", "8806099999999", "Samsung GQ65S94HAEXZG") };
+        assert!(mm.check(&other, &settings(), StoreState::default(), &mut reporter).await.is_err());
     }
 }

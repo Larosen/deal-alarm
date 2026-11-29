@@ -17,6 +17,13 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - **Gerätedialog:** oben Artikel, Name, EAN und Wunschpreis; darunter jeder Shop als eine Zeile mit Haken und
   Kurzstatus (sucht über EAN, Name oder eigenen Link, geänderte Optionen, zuletzt gefundener Preis). Aufklappen
   zeigt Link und Optionen des Shops.
+- **Alle Varianten einer Modellreihe:** Im Gerätedialog „Alle Varianten derselben Modellreihe“ anhaken. Dann zählt
+  jede Variante mit identischem Panel und identischer Technik, z. B. LG `OLED65G6` für OLED65G66LS, G68LW und G69LS
+  (Fuß/Wandmontage, Farbe, Land) oder Samsung `GQ65S95H` für GQ65S95HFTXZG und QE65S95HAT. Die Reihe wird für LG,
+  Samsung, Philips, Sony und Panasonic vorgeschlagen, sonst selbst eintragen (mit Größe). Andere Größen und Serien
+  (S94H ≠ S95H) zählen nicht. Führt ein Shop die eigene EAN nicht, zählt die gefundene Variante ohne Rückfrage. expert
+  prüft in jeder Filiale alle Varianten, mydealz erkennt Deals zu jeder Variante. Tabelle und Alarm nennen die
+  Variante, von der der Preis stammt („Variante OLED65G69LS“).
 - **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
 - **Alle Filialpreise:** sortierbar nach Preis, Entfernung oder Prüfzeit, mit Umkreis-Filter (25 bis 200 km) und
   Suche nach Filiale oder Ort. Die günstigste aktuelle Filiale ist markiert, darüber steht die günstigste im Umkreis

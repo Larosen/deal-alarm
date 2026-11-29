@@ -204,6 +204,13 @@ pub async fn check_shop(
         }
     }
 
+    // „Alle Varianten“: Preis von einer anderen Variante der Modellreihe – in der Anzeige und im Alarm nennen
+    if result.error.is_none() && !result.detail.contains("Variante ") {
+        if let Some(note) = shops::family::variant_note(&watch.family, &watch.name, &result.title, &result.url) {
+            result.detail = if result.detail.is_empty() { note } else { format!("{note} · {}", result.detail) };
+        }
+    }
+
     if !result.ean.is_empty() && watch.ean.is_empty() {
         watch.ean = result.ean.clone();
         storage.set_ean(&watch.id, &result.ean);

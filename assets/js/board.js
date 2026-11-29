@@ -142,7 +142,7 @@ export function renderRow(w, columns) {
   name.className = "dev-name";
   name.textContent = w.name || "(ohne Name)";
   dev.append(name);
-  const sub = w.enabled ? (w.ean ? `EAN ${w.ean}` : "") : "pausiert";
+  const sub = !w.enabled ? "pausiert" : w.family ? `alle Varianten ${w.family}` : (w.ean ? `EAN ${w.ean}` : "");
   if (sub) dev.append(Object.assign(document.createElement("span"), { className: "dev-sub", textContent: sub }));
   // auf dem Handy steht der Wunschpreis hier statt in einer eigenen Spalte
   dev.append(Object.assign(document.createElement("span"), { className: "dev-sub dev-wish", textContent: `Wunsch ${euro(w.target_price)}` }));
