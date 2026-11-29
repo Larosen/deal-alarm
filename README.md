@@ -218,7 +218,9 @@ Der Dealalarm enthält Gerät, Preis, Wunschpreis und Filiale. Ein Tipp auf die 
 cargo test
 ```
 
-Die Quellen liegen in `src/shops/`, die Weboberfläche in `assets/`. Ein bestehender `state.json` aus der
+Die Quellen liegen in `src/shops/`, die Weboberfläche in `assets/` (`index.html`, `style.css`, Module unter
+`assets/js/`, Schriften IBM Plex unter `assets/fonts/` mit SIL Open Font License). Alles wird beim Bauen ins
+Programm eingebettet; die Oberfläche lädt nichts von fremden Servern. Ein bestehender `state.json` aus der
 Python-Version wird beim ersten Start automatisch ins neue Format übernommen (Geräte, Preise, Verlauf und
 Einstellungen bleiben erhalten; Amazon ist dort zunächst aus und lässt sich pro Gerät aktivieren).
 

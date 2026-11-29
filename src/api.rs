@@ -32,6 +32,23 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("log.js", include_str!("../assets/js/log.js")),
 ];
 
+/// Schriften (IBM Plex, SIL Open Font License, siehe assets/fonts/OFL.txt).
+const FONTS: &[(&str, &[u8])] = &[
+    ("ibm-plex-sans-latin-400-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-400-normal.woff2")),
+    ("ibm-plex-sans-latin-500-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-500-normal.woff2")),
+    ("ibm-plex-sans-latin-600-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-600-normal.woff2")),
+    ("ibm-plex-sans-condensed-latin-500-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2")),
+    ("ibm-plex-sans-condensed-latin-600-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2")),
+];
+
+async fn font_file(Path(name): Path<String>) -> Response {
+    match FONTS.iter().find(|(n, _)| *n == name) {
+        // Schriftdateien ändern sich nie unter demselben Namen: ein Jahr im Browser behalten
+        Some((_, bytes)) => ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], *bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn js_module(Path(name): Path<String>) -> Response {
     match JS_MODULES.iter().find(|(n, _)| *n == name) {
         Some((_, code)) => ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], *code).into_response(),
@@ -159,6 +176,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version", get(|| async { Json(crate::util::build_info()) }))
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
         .route("/static/js/{name}", get(js_module))
+        .route("/static/fonts/{name}", get(font_file))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
@@ -780,6 +798,11 @@ mod tests {
         }
         let missing = h.app.clone().oneshot(HttpRequest::builder().uri("/static/js/gibtsnicht.js").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(missing.status(), 404);
+        let font = h.app.clone().oneshot(HttpRequest::builder().uri("/static/fonts/ibm-plex-sans-latin-400-normal.woff2").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(font.status(), 200);
+        assert_eq!(font.headers()[header::CONTENT_TYPE], "font/woff2");
+        let bytes = font.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..4], b"wOF2");
     }
 
     #[tokio::test]

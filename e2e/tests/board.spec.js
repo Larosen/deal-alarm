@@ -52,3 +52,14 @@ test("Pausieren und Fortsetzen", async ({ page }) => {
   await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Fortsetzen" }).click();
   await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" })).not.toHaveClass(/paused/);
 });
+
+test("lädt nur eigene Dateien, Schriften kommen vom eigenen Server", async ({ page, baseURL }) => {
+  const foreign = [];
+  page.on("request", (r) => { if (!r.url().startsWith(baseURL)) foreign.push(r.url()); });
+  await page.reload();
+  await expect(page.locator("#board-body tr.item")).toHaveCount(5);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.fonts.check('600 16px "IBM Plex Sans"'))).toBe(true);
+  expect(await page.evaluate(() => [...document.fonts].some((f) => f.family.includes("IBM Plex Sans") && f.status === "loaded"))).toBe(true);
+  expect(foreign).toEqual([]);
+});
