@@ -167,6 +167,8 @@ impl MediaSaturn {
     }
 
     async fn search(&self, limiter: &AdaptiveLimiter, term: &str) -> Result<Vec<SearchHit>, CheckError> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         let url = format!("{}/de/search.html", self.base);
         Ok(self.fetch(limiter, &url, &[("query", term)]).await?.map(|p| parse_search(&p)).unwrap_or_default())
     }

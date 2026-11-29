@@ -222,6 +222,8 @@ impl Mydealz {
     }
 
     async fn search(&self, limiter: &AdaptiveLimiter, term: &str) -> Result<Vec<Deal>, CheckError> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         let url = format!("{}/search", self.base);
         let response = ratelimit::get(&self.client, limiter, &url, &[("q", term)], ratelimit::THROTTLE_STATUS, 2, Duration::from_secs(30))
             .await

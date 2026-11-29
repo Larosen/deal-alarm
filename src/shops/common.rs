@@ -133,6 +133,24 @@ pub fn name_match(wanted: &str, candidate: &str) -> f64 {
     (if models.is_empty() { ratio } else { 0.5 + ratio / 2.0 }) - penalty
 }
 
+/// Suchbegriff für die Suchfelder der Shops: Modellnummern (Wörter aus Buchstaben und Ziffern) in
+/// Großbuchstaben, wie die Shops sie führen („oled65g6“ → „OLED65G6“, „wh-1000xm6“ → „WH-1000XM6“);
+/// überzählige Leerzeichen fallen weg. Reine Wörter und Zahlen bleiben, wie sie sind.
+pub fn shop_query(term: &str) -> String {
+    term.split_whitespace()
+        .map(|w| {
+            // Links und Pfade unverändert lassen
+            if w.contains("://") || w.contains('/') {
+                return w.to_string();
+            }
+            let letters = w.chars().any(|c| c.is_alphabetic());
+            let digits = w.chars().any(|c| c.is_ascii_digit());
+            if letters && digits { w.to_uppercase() } else { w.to_string() }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Modellbezeichnungen in einem Text (Wörter aus Buchstaben und Ziffern, mind. 4 Zeichen).
 pub fn model_tokens(text: &str) -> Vec<String> {
     name_tokens(text)
@@ -193,6 +211,16 @@ pub fn name_terms(watch: &crate::storage::Watch, exclude: &str) -> Vec<String> {
 #[cfg(test)]
 mod name_tests {
     use super::*;
+
+    #[test]
+    fn shop_query_uppercases_model_numbers_only() {
+        assert_eq!(shop_query("lg  oled65g6"), "lg OLED65G6");
+        assert_eq!(shop_query("Sony wh-1000xm6 Kopfhörer"), "Sony WH-1000XM6 Kopfhörer");
+        assert_eq!(shop_query("Apple AirPods Pro 3"), "Apple AirPods Pro 3");
+        assert_eq!(shop_query("8806096686102"), "8806096686102");
+        assert_eq!(shop_query("https://www.expert.de/shop/x-123.html"), "https://www.expert.de/shop/x-123.html");
+        assert!(name_match("lg oled65g68lw", "LG OLED65G68LW evo") >= NAME_MATCH_MIN, "Abgleich ignoriert Groß-/Kleinschreibung");
+    }
 
     #[test]
     fn matches_model_numbers_strictly() {

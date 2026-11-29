@@ -227,6 +227,8 @@ impl Expert {
     /// ältere Schnittstelle `/api/search/suggest`. Laut Shop-Bericht (28.11.2026) liefert die ältere zu
     /// „GQ65S95HFTXZG“ den 55-Zoll-Artikel – deshalb wird jeder Treffer per Name/Modellnummer geprüft.
     pub async fn search_articles(&self, term: &str) -> Result<Vec<Article>, String> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         if let Ok(list) = self.suggest_articles(term, ONLINE_STORE).await {
             if !list.is_empty() {
                 return Ok(list);
