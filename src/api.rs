@@ -21,7 +21,23 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
-const APP_JS: &str = include_str!("../assets/app.js");
+/// Module der Oberfläche (assets/js), werden beim Bauen eingebettet.
+const JS_MODULES: &[(&str, &str)] = &[
+    ("main.js", include_str!("../assets/js/main.js")),
+    ("core.js", include_str!("../assets/js/core.js")),
+    ("board.js", include_str!("../assets/js/board.js")),
+    ("stores.js", include_str!("../assets/js/stores.js")),
+    ("watch.js", include_str!("../assets/js/watch.js")),
+    ("settings.js", include_str!("../assets/js/settings.js")),
+    ("log.js", include_str!("../assets/js/log.js")),
+];
+
+async fn js_module(Path(name): Path<String>) -> Response {
+    match JS_MODULES.iter().find(|(n, _)| *n == name) {
+        Some((_, code)) => ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], *code).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 const TOKEN_MASK: &str = "••••";
 
@@ -142,7 +158,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { Json(json!({"ok": true})) }))
         .route("/api/version", get(|| async { Json(crate::util::build_info()) }))
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
-        .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
+        .route("/static/js/{name}", get(js_module))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
@@ -756,12 +772,14 @@ mod tests {
     #[tokio::test]
     async fn serves_frontend_files() {
         let h = harness(None);
-        for (path, needle) in [("/", "Deal-Alarm"), ("/static/app.js", "use strict"), ("/static/style.css", "body")] {
+        for (path, needle) in [("/", "Deal-Alarm"), ("/static/js/main.js", "import"), ("/static/js/board.js", "export function renderBoard"), ("/static/style.css", "body")] {
             let response = h.app.clone().oneshot(HttpRequest::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), 200, "{path}");
             let body = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
             assert!(body.contains(needle), "{path}");
         }
+        let missing = h.app.clone().oneshot(HttpRequest::builder().uri("/static/js/gibtsnicht.js").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(missing.status(), 404);
     }
 
     #[tokio::test]
