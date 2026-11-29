@@ -14,6 +14,9 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - **Preistabelle:** Geräte als Zeilen, Shops als Spalten. Grün = Wunschpreis erreicht, Gelb = bester Preis (noch
   darüber), Bernstein = Problem. Ein Klick auf ein Gerät zeigt eine Preisskala (alle Shops und der Wunschpreis auf
   einer Achse), die Details je Shop und die Aktionen. Auf dem Handy zeigt die Übersicht Gerät und besten Preis.
+- **Gerätedialog:** oben Artikel, Name, EAN und Wunschpreis; darunter jeder Shop als eine Zeile mit Haken und
+  Kurzstatus (sucht über EAN, Name oder eigenen Link, geänderte Optionen, zuletzt gefundener Preis). Aufklappen
+  zeigt Link und Optionen des Shops.
 - **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
 - **Alle Filialpreise:** sortierbar nach Preis, Entfernung oder Prüfzeit, mit Umkreis-Filter (25 bis 200 km) und
   Suche nach Filiale oder Ort. Die günstigste aktuelle Filiale ist markiert, darüber steht die günstigste im Umkreis

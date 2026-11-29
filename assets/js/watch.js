@@ -9,23 +9,28 @@ export const watchDialog = $("#watch-dialog");
 export const watchForm = $("#watch-form");
 export const WATCH_DEFAULTS = { id: "", name: "", target_price: "", enabled: true, ean: "" };
 
-// Pro Quelle ein Feldblock: aktiv, Produkt-Angabe und die Optionen der Quelle (aus /api/sources)
+// Pro Quelle eine aufklappbare Zeile: Haken „prüfen“, Name, Kurzstatus; aufgeklappt Produkt-Angabe und Optionen
 export function buildSourceFields() {
   const host = $("#source-fields");
   host.replaceChildren();
   for (const src of SOURCES) {
-    const set = document.createElement("fieldset");
+    const set = Object.assign(document.createElement("details"), { className: "src" });
     set.dataset.source = src.id;
-    const legend = document.createElement("legend");
-    legend.innerHTML = '<label class="inline"><input type="checkbox" data-field="enabled"> <span></span></label>';
-    $("span", legend).textContent = src.label;
-    set.append(legend);
+    const summary = document.createElement("summary");
+    const toggle = Object.assign(document.createElement("label"), { className: "src-toggle" });
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", title: `${src.label} prüfen` });
+    box.dataset.field = "enabled";
+    toggle.append(box, Object.assign(document.createElement("span"), { className: "src-name", textContent: src.label }));
+    summary.append(toggle, Object.assign(document.createElement("span"), { className: "src-status" }));
+    set.append(summary);
+    const body = Object.assign(document.createElement("div"), { className: "src-body" });
     const q = document.createElement("label");
     q.append(src.query_label + " ");
     const input = Object.assign(document.createElement("input"), { placeholder: src.query_placeholder });
     input.dataset.field = "query";
     q.append(input);
-    set.append(q);
+    body.append(q);
+    set.append(body);
     for (const opt of src.options) {
       const label = document.createElement("label");
       let el;
@@ -54,10 +59,43 @@ export function buildSourceFields() {
         hint.append(link);
         label.append(hint);
       }
-      set.append(label);
+      body.append(label);
     }
     host.append(set);
   }
+}
+
+// Kurzstatus je Shop in der zugeklappten Zeile: was geprüft wird und was zuletzt herauskam
+let editing = null;
+const shorten = (q) => {
+  try { const u = new URL(q); return `Link: ${u.hostname.replace(/^www\./, "")}${u.pathname.length > 1 ? "/…" : ""}`; } catch { return `„${q.length > 28 ? q.slice(0, 27) + "…" : q}“`; }
+};
+export function updateSourceSummaries() {
+  const ean = String(watchForm.elements.ean.value || "").trim();
+  let active = 0;
+  for (const src of SOURCES) {
+    const set = $(`#source-fields [data-source="${src.id}"]`);
+    if (!set) continue;
+    const on = $('[data-field="enabled"]', set).checked;
+    const query = $('[data-field="query"]', set).value.trim();
+    const changed = src.options.filter((opt) => {
+      const el = $(`[data-option="${opt.key}"]`, set);
+      return opt.kind === "bool" ? el.checked !== !!opt.default : String(el.value) !== String(opt.default);
+    }).length;
+    const parts = [];
+    if (!on) parts.push("wird nicht geprüft");
+    else {
+      active++;
+      parts.push(query ? shorten(query) : ean ? "sucht über die EAN" : "sucht über den Namen");
+      if (changed) parts.push(changed === 1 ? "1 Option geändert" : `${changed} Optionen geändert`);
+      const r = editing && editing.results && editing.results[src.id];
+      if (r && r.price != null && !r.error) parts.push(`zuletzt ${euro(r.price)}`);
+      else if (r && r.error) parts.push("zuletzt Problem");
+    }
+    set.classList.toggle("off", !on);
+    $(".src-status", set).textContent = parts.join(" · ");
+  }
+  $("#source-count").textContent = `${active} von ${SOURCES.length} aktiv`;
 }
 
 // Ohne PLZ sind Entfernungsfilter wirkungslos: ausgrauen und erklären (Testbericht B-18)
@@ -72,7 +110,7 @@ export function updatePlzHints() {
 
 export function fillSourceFields(w) {
   for (const src of SOURCES) {
-    const set = $(`fieldset[data-source="${src.id}"]`);
+    const set = $(`#source-fields [data-source="${src.id}"]`);
     const cfg = (w && w.sources && w.sources[src.id]) || null;
     // Neue Geräte: Standard der Quelle; vorhandene ohne Eintrag: aus
     $('[data-field="enabled"]', set).checked = cfg ? !!cfg.enabled : (w ? false : src.default_enabled);
@@ -82,7 +120,10 @@ export function fillSourceFields(w) {
       const value = cfg && cfg.options && opt.key in cfg.options ? cfg.options[opt.key] : opt.default;
       if (opt.kind === "bool") el.checked = !!value; else el.value = value;
     }
+    set.open = false;
   }
+  editing = w;
+  updateSourceSummaries();
 }
 
 // Im Anlege-Dialog per „übernehmen“ bestätigte Händler-Varianten: {Quelle: URL}
@@ -91,7 +132,7 @@ export let confirmedVariants = {};
 export function readSourceFields() {
   const out = {};
   for (const src of SOURCES) {
-    const set = $(`fieldset[data-source="${src.id}"]`);
+    const set = $(`#source-fields [data-source="${src.id}"]`);
     const options = {};
     for (const opt of src.options) {
       const el = $(`[data-option="${opt.key}"]`, set);
@@ -198,7 +239,7 @@ export function applyArticle(article) {
   f.ean.value = article.ean || "";
   const status = [];
   for (const src of SOURCES) {
-    const set = $(`fieldset[data-source="${src.id}"]`);
+    const set = $(`#source-fields [data-source="${src.id}"]`);
     const query = (article.queries || {})[src.id] || "";
     const found = (article.found || {})[src.id];
     $('[data-field="query"]', set).value = query;
@@ -210,6 +251,7 @@ export function applyArticle(article) {
   }
   $("#article-status").textContent = status.join(" · ");
   $("#article-results").classList.add("hidden");
+  updateSourceSummaries();
   locateOthers(article);
 }
 
@@ -255,7 +297,7 @@ export async function locateOthers(article) {
       return;
     }
     if (run !== locateRun) return; // inzwischen anderer Artikel gewählt
-    const set = $(`fieldset[data-source="${src.id}"]`);
+    const set = $(`#source-fields [data-source="${src.id}"]`);
     const queryField = $('[data-field="query"]', set);
     const hit = res.found[src.id];
     const link = (h) => {
@@ -268,6 +310,7 @@ export async function locateOthers(article) {
       // Nur anzeigen: die Zuordnung wird bei jeder Prüfung neu gesucht und über die EAN abgesichert,
       // gespeichert werden nur Angaben, die der Nutzer selbst einträgt oder bestätigt
       $('[data-field="enabled"]', set).checked = true;
+      updateSourceSummaries();
       show("✔ ", link(hit), ` (${CONFIDENCE_TEXT[hit.confidence]})`);
     } else if (hit) {
       row.classList.add("warn");
@@ -280,6 +323,7 @@ export async function locateOthers(article) {
         $('[data-field="enabled"]', set).checked = true;
         row.classList.remove("warn");
         btn.replaceWith(" ✔ übernommen");
+        updateSourceSummaries();
       });
       show("⚠ ähnliches Gerät, evtl. Händler-Variante: ", link(hit), btn);
     } else if (res.errors[src.id]) {
@@ -327,3 +371,13 @@ $("#article-query").addEventListener("keydown", (ev) => { if (ev.key === "Enter"
 
 // Dialog zu: laufende Shop-Suchen abbrechen
 watchDialog.addEventListener("close", () => { locateRun++; locateAbort?.abort(); });
+
+// Kurzstatus aktuell halten, auch wenn Name/EAN/Shop-Angaben geändert werden
+watchForm.addEventListener("input", updateSourceSummaries);
+watchForm.addEventListener("change", updateSourceSummaries);
+$("#sources-all").addEventListener("click", () => setAllSources(true));
+$("#sources-none").addEventListener("click", () => setAllSources(false));
+function setAllSources(on) {
+  for (const box of document.querySelectorAll('#source-fields [data-field="enabled"]')) box.checked = on;
+  updateSourceSummaries();
+}
