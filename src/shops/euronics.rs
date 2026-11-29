@@ -718,6 +718,8 @@ impl Euronics {
             }
         }
         let mut suggestion: Option<(String, String, String)> = None; // (Pfad, Titel, EAN)
+        // „Alle Varianten“: erste gefundene Variante der Modellreihe, falls die EAN selbst fehlt
+        let mut family_hit: Option<(String, String, String)> = None;
         let mut tried = vec![];
         let mut blocked = false;
 
@@ -746,6 +748,9 @@ impl Euronics {
                             let shown = if product.title.is_empty() { title.clone() } else { product.title.clone() };
                             if product.ean.is_empty() && name_match(&watch.name, &shown) >= super::common::NAME_MATCH_MIN {
                                 return Ok(Resolved { path, gtin: String::new(), title: shown, confidence: Confidence::Name });
+                            }
+                            if family_hit.is_none() && super::family_fits(watch, &shown) {
+                                family_hit = Some((path.clone(), shown.clone(), product.ean.clone()));
                             }
                             if suggestion.is_none() {
                                 suggestion = Some((path, title, product.ean));
@@ -785,6 +790,9 @@ impl Euronics {
                         crate::info!("Euronics · {}: über Namenssuche „{name}“ zugeordnet: {title}", watch.name);
                         return Ok(Resolved { path, gtin, title, confidence: Confidence::Name });
                     }
+                    if family_hit.is_none() && super::family_fits(watch, &title) {
+                        family_hit = Some((path.clone(), title.clone(), gtin.clone()));
+                    }
                     if suggestion.is_none() {
                         suggestion = Some((path, title, gtin));
                     }
@@ -792,6 +800,10 @@ impl Euronics {
             }
         }
 
+        if let Some((path, title, gtin)) = family_hit {
+            crate::info!("Euronics · {}: Variante der Modellreihe {} zugeordnet: {title}", watch.name, watch.family);
+            return Ok(Resolved { path, gtin, title, confidence: Confidence::Name });
+        }
         let Some((path, title, found)) = suggestion else {
             if blocked {
                 return Err(CheckError::lookup(
@@ -829,9 +841,9 @@ impl Euronics {
         if !q.is_empty() {
             q
         } else if !watch.ean.trim().is_empty() {
-            format!("{}|{}", watch.ean.trim(), watch.name.trim())
+            format!("{}|{}", watch.ean.trim(), super::search_identity(watch))
         } else {
-            watch.name.trim().to_string()
+            super::search_identity(watch)
         }
     }
 }

@@ -179,6 +179,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/fonts/{name}", get(font_file))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
+        .route("/api/family", get(family_suggestion))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
         .route("/api/watches", post(create_watch))
         .route("/api/watches/{id}", put(edit_watch).delete(remove_watch))
@@ -275,7 +276,7 @@ async fn json_body(request: Request) -> Result<Value, ApiError> {
 fn merge_settings(current: &Settings, body: &Value) -> Result<Settings, ApiError> {
     let mut merged = serde_json::to_value(current).unwrap();
     for (key, value) in body.as_object().into_iter().flatten() {
-        if key == "ntfy_token" && value == TOKEN_MASK {
+        if (key == "ntfy_token" || key == "ha_token") && value == TOKEN_MASK {
             continue;
         }
         if let Some(existing) = merged.get(key).cloned() {
@@ -295,6 +296,16 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
     }
     if let Some(v) = body.get("enabled") {
         watch.enabled = truthy(v);
+    }
+    if let Some(v) = body.get("family") {
+        let family = text_of(v).trim().to_uppercase();
+        let core: String = family.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if !family.is_empty() && core.len() < shops::family::MIN_LEN {
+            return Err(ApiError::bad(format!(
+                "Die Modellreihe „{family}“ ist zu kurz – bitte mit Größe angeben, z. B. OLED65G6 oder GQ65S95H"
+            )));
+        }
+        watch.family = family;
     }
     if let Some(v) = body.get("target_price") {
         watch.target_price = number_of(v).map_err(|_| ApiError::bad("Bitte einen gültigen Wunschpreis eingeben, z. B. 199,00"))?;
@@ -360,6 +371,9 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
     let mut data = serde_json::to_value(&state).unwrap();
     if !state.settings.ntfy_token.is_empty() {
         data["settings"]["ntfy_token"] = json!(TOKEN_MASK);
+    }
+    if !state.settings.ha_token.is_empty() {
+        data["settings"]["ha_token"] = json!(TOKEN_MASK);
     }
     data["scheduler"]["running"] = json!(app.engine.is_running());
     data["build"] = crate::util::build_info();
@@ -434,6 +448,11 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(ApiError::bad("Adresse der Oberfläche muss mit https:// oder http:// beginnen"));
     }
+    settings.ha_url = settings.ha_url.trim().trim_end_matches('/').to_string();
+    let ha = settings.ha_url.to_lowercase();
+    if !ha.is_empty() && !(ha.starts_with("https://") || ha.starts_with("http://")) {
+        return Err(ApiError::bad("Home-Assistant-Adresse muss mit http:// oder https:// beginnen, z. B. http://192.168.1.10:8123"));
+    }
     app.storage.set_settings(settings);
     app.scheduler.reschedule();
     Ok(Json(json!({"ok": true})))
@@ -484,6 +503,12 @@ async fn check_now(State(app): State<AppState>, request: Request) -> Result<(Sta
     Ok((StatusCode::ACCEPTED, Json(json!({"ok": true}))))
 }
 
+/// Vorschlag für die Modellreihe zu einem Gerätenamen bzw. Produkttitel (`?text=…`).
+async fn family_suggestion(Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let text = q.get("text").map(String::as_str).unwrap_or("");
+    Ok(Json(json!({"family": shops::family::suggest(text)})))
+}
+
 async fn logs(Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let after = q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0);
     Ok(Json(json!(activity::recent(after, 2000))))
@@ -499,12 +524,9 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
         app_link: crate::checker::app_link(&settings, None),
     };
     match notifier::send(&app.client, &settings, message).await {
-        Ok(id) => {
-            let server = if settings.ntfy_server.trim().is_empty() { "https://ntfy.sh" } else { settings.ntfy_server.trim() };
-            Ok(Json(json!({"ok": true, "id": id, "target": format!("{}/{}", server.trim_end_matches('/'), settings.ntfy_topic)})))
-        }
+        Ok(accepted) => Ok(Json(json!({"ok": true, "accepted": accepted}))),
         Err(error) => {
-            crate::warn!("ntfy-Test fehlgeschlagen: {error}");
+            crate::warn!("Testnachricht fehlgeschlagen: {error}");
             Err((StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response())
         }
     }
@@ -775,6 +797,14 @@ mod tests {
         // Maske zurückschicken ändert das Token nicht
         call(&h.app, "PUT", "/api/settings", Some(json!({"ntfy_token": "••••", "plz": "20095"})), None).await;
         assert_eq!(h.storage.get_settings().ntfy_token, "tk_123");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"ha_url": "http://10.0.0.5:8123/", "ha_token": "ha_geheim"})), None).await;
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        assert_eq!(state["settings"]["ha_token"], "••••");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"ha_token": "••••"})), None).await;
+        let saved = h.storage.get_settings();
+        assert_eq!((saved.ha_url.as_str(), saved.ha_token.as_str()), ("http://10.0.0.5:8123", "ha_geheim"));
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"ha_url": "10.0.0.5:8123"})), None).await;
+        assert_eq!(status, 400);
         assert_eq!(h.storage.get_settings().plz, "20095");
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 5})), None).await;
         assert_eq!((status.as_u16(), err["error"].as_str().unwrap()), (400, "Intervall muss mindestens 15 Minuten betragen"));
@@ -796,6 +826,25 @@ mod tests {
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&good)).await.0, 200);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&bad)).await.0, 401);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some("Basic !!!")).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn family_is_suggested_saved_and_checked() {
+        let h = harness(None);
+        let (_, v) = call(&h.app, "GET", "/api/family?text=LG%20OLED65G68LW%20evo", None, None).await;
+        assert_eq!(v["family"], "OLED65G6");
+        let (_, v) = call(&h.app, "GET", "/api/family?text=Apple%20AirPods%20Pro%203", None, None).await;
+        assert!(v["family"].is_null());
+        let mut body = new_watch_body();
+        body["family"] = json!(" oled65g6 ");
+        let (status, created) = call(&h.app, "POST", "/api/watches", Some(body.clone()), None).await;
+        assert_eq!(status, 201, "{created}");
+        let id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(h.storage.get_watch(&id).unwrap().family, "OLED65G6");
+        let (status, err) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": "G6"})), None).await;
+        assert_eq!(status, 400, "{err}");
+        call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": ""})), None).await;
+        assert_eq!(h.storage.get_watch(&id).unwrap().family, "");
     }
 
     #[tokio::test]

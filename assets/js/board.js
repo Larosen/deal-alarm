@@ -142,7 +142,7 @@ export function renderRow(w, columns) {
   name.className = "dev-name";
   name.textContent = w.name || "(ohne Name)";
   dev.append(name);
-  const sub = w.enabled ? (w.ean ? `EAN ${w.ean}` : "") : "pausiert";
+  const sub = !w.enabled ? "pausiert" : w.family ? `alle Varianten ${w.family}` : (w.ean ? `EAN ${w.ean}` : "");
   if (sub) dev.append(Object.assign(document.createElement("span"), { className: "dev-sub", textContent: sub }));
   // auf dem Handy steht der Wunschpreis hier statt in einer eigenen Spalte
   dev.append(Object.assign(document.createElement("span"), { className: "dev-sub dev-wish", textContent: `Wunsch ${euro(w.target_price)}` }));
@@ -274,7 +274,7 @@ export function renderDetail(w, columns, best) {
     else if (!r) msg = "Noch nicht geprüft";
     else msg = r.error || r.detail || "";
     if (r && r.checked_at && c.cls !== "run") msg += ` (geprüft ${when(r.checked_at)})`;
-    if (r && r.notify_error) msg += `. ntfy-Fehler: ${r.notify_error}`;
+    if (r && r.notify_error) msg += `. Benachrichtigung fehlgeschlagen: ${r.notify_error}`;
     text.textContent = msg;
     li.append(nameEl, price, text);
 

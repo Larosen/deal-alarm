@@ -326,7 +326,7 @@ impl Idealo {
         if term.is_empty() && names.is_empty() {
             return Err(CheckError::Other("Keine idealo-URL, EAN oder Gerätename hinterlegt".into()));
         }
-        let key = format!("{term}|{}", watch.name.trim());
+        let key = format!("{term}|{}", super::search_identity(watch));
         if state.meta_str("search_key") == Some(key.as_str()) && state.meta_str("resolved_at").is_none_or(|t| age_hours(t) < super::REDISCOVER_HOURS) {
             if let Some(url) = state.meta_str("product_url") {
                 return Ok((url.to_string(), Confidence::Ean));
@@ -431,7 +431,7 @@ impl Source for Idealo {
         limiter.start_scan();
         let key = |w: &Watch| {
             let q = w.source("idealo").query.trim().to_string();
-            format!("{}|{}", if q.is_empty() { w.ean.trim().to_string() } else { q }, w.name.trim())
+            format!("{}|{}", if q.is_empty() { w.ean.trim().to_string() } else { q }, super::search_identity(w))
         };
         let from_cache = state.meta_str("search_key") == Some(key(watch).as_str())
             && state.meta_str("resolved_at").is_some_and(|t| age_hours(t) < super::REDISCOVER_HOURS);
@@ -512,7 +512,7 @@ impl Source for Idealo {
         new_state.meta.insert("title".into(), json!(title));
         let query = watch.source("idealo").query.trim().to_string();
         let term = if query.is_empty() { watch.ean.trim().to_string() } else { query };
-        new_state.meta.insert("search_key".into(), json!(format!("{term}|{}", watch.name.trim())));
+        new_state.meta.insert("search_key".into(), json!(format!("{term}|{}", super::search_identity(watch))));
         let resolved_at = state.meta_str("resolved_at").filter(|_| from_cache && state.meta_str("product_url") == Some(url.as_str())).map(str::to_string).unwrap_or_else(now_iso);
         new_state.meta.insert("resolved_at".into(), json!(resolved_at));
 

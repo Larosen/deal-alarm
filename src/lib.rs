@@ -1,5 +1,5 @@
 //! Deal-Alarm: beobachtet Preise bei mehreren Quellen (expert, Euronics/media@home, Amazon)
-//! und schickt per ntfy einen Alarm, sobald der Wunschpreis erreicht ist.
+//! und schickt per ntfy und/oder Home Assistant einen Alarm, sobald der Wunschpreis erreicht ist.
 
 pub mod activity;
 pub mod api;

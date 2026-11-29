@@ -181,6 +181,12 @@ pub fn name_terms(watch: &crate::storage::Watch, exclude: &str) -> Vec<String> {
         }
     }
     terms.truncate(2);
+    // „Alle Varianten“: zusätzlich nach der Modellreihe suchen (findet G66LS, G68LW, G69LS …)
+    if let Some(family) = super::family::search_term(&watch.family) {
+        if !terms.iter().any(|t| t.eq_ignore_ascii_case(&family)) {
+            terms.push(family);
+        }
+    }
     terms
 }
 

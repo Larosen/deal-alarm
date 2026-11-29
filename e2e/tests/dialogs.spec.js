@@ -90,3 +90,45 @@ test("Gerätedialog: Shops als kompakte Zeilen mit Kurzstatus", async ({ page })
   await dialog.getByRole("button", { name: "alle" }).click();
   await expect(dialog.locator("#source-count")).toHaveText(/^(\d+) von \1 aktiv$/);
 });
+
+test("Einstellungen: Home Assistant als zweiter Benachrichtigungsweg, Token bleibt verdeckt", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator("input[name=ha_url]").fill("http://192.168.1.10:8123/");
+  await dialog.locator("input[name=ha_service]").fill("notify.mobile_app_iphone");
+  await dialog.locator("input[name=ha_token]").fill("ha-geheim-123");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("input[name=ha_url]")).toHaveValue("http://192.168.1.10:8123");
+  await expect(dialog.locator("input[name=ha_token]")).toHaveValue("••••");
+  expect(await page.content()).not.toContain("ha-geheim-123");
+});
+
+test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft", async ({ page }) => {
+  await page.goto("/");
+  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  await row.click();
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  const dialog = page.locator("#watch-dialog");
+  await expect(dialog.locator("#family-fields")).toBeHidden();
+  await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).check();
+  await expect(dialog.locator("#family")).toHaveValue("OLED65G6");
+  await expect(dialog.locator("#family-hint")).toContainText("OLED65G6");
+  await expect(dialog.locator('details.src[data-source="expert"] .src-status')).toContainText("alle OLED65G6-Varianten");
+  // zu kurze Reihe wird abgelehnt
+  await dialog.locator("#family").fill("G6");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog.locator("#watch-error")).toContainText("zu kurz");
+  await dialog.locator("#family").fill("oled65g6");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row.locator(".dev-sub").first()).toHaveText("alle Varianten OLED65G6");
+  // Ausschalten entfernt die Reihe wieder
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await expect(dialog.getByLabel(/Alle Varianten derselben Modellreihe/)).toBeChecked();
+  await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).uncheck();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(row.locator(".dev-sub").first()).toContainText("EAN");
+});

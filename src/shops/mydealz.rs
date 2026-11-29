@@ -280,10 +280,17 @@ impl Source for Mydealz {
         progress: &mut crate::activity::ScanReporter,
     ) -> Result<(ShopResult, StoreState), CheckError> {
         let cfg = watch.source("mydealz");
-        let term = if cfg.query.trim().is_empty() { search_term_for(watch) } else { cfg.query.trim().to_string() };
+        let family = super::family::search_term(&watch.family);
+        let term = if !cfg.query.trim().is_empty() {
+            cfg.query.trim().to_string()
+        } else if let Some(f) = &family {
+            f.clone()
+        } else {
+            search_term_for(watch)
+        };
         let include_conditional = cfg.opt_bool("include_conditional", false);
         // Abgleich mit Gerätename und – falls vorhanden – mit dem bestätigten Shop-Titel
-        let names: Vec<String> = std::iter::once(watch.name.clone()).chain(confirmed_title(watch)).collect();
+        let names: Vec<String> = std::iter::once(watch.name.clone()).chain(confirmed_title(watch)).chain(family.clone()).collect();
         let limiter = self.limiter(settings);
         limiter.start_scan();
         // Höchstens eine Suche je Gerät und Stunde (mydealz schließt /search in der robots.txt aus) –
@@ -392,6 +399,10 @@ mod tests {
         assert!(!deal_matches(TV, "Samsung 55\" S95H OLED für 1.199€"), "andere Größe");
         assert!(!deal_matches(TV, "Samsung 83\" S94H OLED TV + 500€ Samsung Cashback"), "andere Serie");
         assert!(!deal_matches(TV, "LG OLED65C5 für 1.299€"));
+        // „Alle Varianten“: die Modellreihe wird wie ein Name abgeglichen
+        assert!(deal_matches("OLED65G6", "[eff. ~1429,-]LG OLED65G69LS OLED TV (65 Zoll (165 cm), 4K UHD, HDR, Smart TV"));
+        assert!(!deal_matches("OLED65G6", "LG OLED55G69LS OLED TV"));
+        assert!(!deal_matches("OLED65G6", "LG OLED65C69LA OLED TV"));
         assert_eq!(search_term(TV), "Samsung S95H");
         assert_eq!(search_term("Apple AirPods Pro 3"), "Apple AirPods Pro 3");
         assert_eq!(sizes("Samsung 65\" S95H und GQ55S95H, 77 Zoll"), vec![55, 65, 77]);

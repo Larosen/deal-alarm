@@ -76,6 +76,6 @@ $("#btn-test-notify").addEventListener("click", async () => {
   try {
     await api("PUT", "/api/settings", readForm(settingsForm));
     const res = await api("POST", "/api/test-notify");
-    out.textContent = `Von ntfy angenommen ✔ (Nachricht ${res.id} an ${res.target})`;
+    out.textContent = `Angenommen ✔ (${res.accepted})`;
   } catch (e) { out.textContent = `Fehler: ${e.message}`; }
 });

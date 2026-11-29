@@ -57,6 +57,13 @@
         <label>EAN<input name="ean" inputmode="numeric" placeholder="0195950543742"></label>
         <label>Wunschpreis (€)<input name="target_price" inputmode="decimal" placeholder="199,00" required></label>
       </div>
+      <div class="family-box">
+        <label class="inline"><input type="checkbox" id="family-on"> Alle Varianten derselben Modellreihe (z. B. mit Fuß oder für Wandmontage)</label>
+        <div id="family-fields" class="hidden">
+          <label class="narrow">Modellreihe<input name="family" id="family" placeholder="z. B. OLED65G6" autocomplete="off" spellcheck="false"></label>
+          <p id="family-hint" class="hint"></p>
+        </div>
+      </div>
       <div class="target-slider" id="target-slider">
         <label for="target-range">Rabatt auf den aktuell besten Preis</label>
         <input type="range" id="target-range" min="0" max="60" step="0.5" value="10">
@@ -88,10 +95,12 @@
   <form id="settings-form" method="dialog">
     <h2>Einstellungen</h2>
     <fieldset>
-      <legend>ntfy</legend>
+      <legend>Benachrichtigungen</legend>
+      <p class="hint">Der Alarm geht an jeden eingerichteten Weg – ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald einer angenommen hat.</p>
+      <h3 class="sub">ntfy</h3>
       <div class="row">
         <label>Server<input name="ntfy_server" placeholder="https://ntfy.sh"></label>
-        <label>Topic<input name="ntfy_topic" placeholder="mein-geheimes-dealalarm-topic" required></label>
+        <label>Topic <span class="muted">(leer = ntfy aus)</span><input name="ntfy_topic" placeholder="mein-geheimes-dealalarm-topic"></label>
       </div>
       <div class="row">
         <label>Access-Token <span class="muted">(optional)</span><input name="ntfy_token" type="password" autocomplete="new-password"></label>
@@ -102,6 +111,19 @@
           </select>
         </label>
       </div>
+      <h3 class="sub">Home Assistant</h3>
+      <label>Adresse <span class="muted">(leer = aus; im selben Netz z. B. http://192.168.1.10:8123)</span>
+        <input name="ha_url" type="url" inputmode="url" placeholder="http://192.168.1.10:8123"></label>
+      <div class="row">
+        <label>Benachrichtigungsdienst<input name="ha_service" placeholder="notify.mobile_app_iphone"></label>
+        <label>Langzeit-Zugriffstoken<input name="ha_token" type="password" autocomplete="new-password"></label>
+      </div>
+      <details class="more">
+        <summary>Statt Dienst und Token: Webhook für eine eigene Automation</summary>
+        <label>Webhook-ID<input name="ha_webhook_id" placeholder="deal-alarm-7f3k2q" autocomplete="off"></label>
+        <p class="hint">Der Deal-Alarm schickt <code>title</code>, <code>message</code>, <code>url</code> und <code>app_url</code> an
+          <code>/api/webhook/&lt;ID&gt;</code>. In der Automation stehen sie als <code>trigger.json.title</code> usw. zur Verfügung.</p>
+      </details>
       <label>Adresse dieser Oberfläche <span class="muted">(optional, für den Knopf „Deal-Alarm öffnen“ im Alarm)</span>
         <input name="public_url" type="url" placeholder="https://deals.example.org" inputmode="url"></label>
       <button type="button" id="btn-test-notify">Testnachricht senden</button>

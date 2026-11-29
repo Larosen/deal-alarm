@@ -199,8 +199,15 @@ pub async fn check_shop(
         )
         .await;
         match sent {
-            Ok(_) => crate::warn!("{label}: Störungsmeldung per ntfy verschickt"),
+            Ok(_) => crate::warn!("{label}: Störungsmeldung verschickt"),
             Err(e) => crate::error!("{label}: Störungsmeldung nicht verschickt – {e}"),
+        }
+    }
+
+    // „Alle Varianten“: Preis von einer anderen Variante der Modellreihe – in der Anzeige und im Alarm nennen
+    if result.error.is_none() && !result.detail.contains("Variante ") {
+        if let Some(note) = shops::family::variant_note(&watch.family, &watch.name, &result.title, &result.url) {
+            result.detail = if result.detail.is_empty() { note } else { format!("{note} · {}", result.detail) };
         }
     }
 
@@ -213,10 +220,10 @@ pub async fn check_shop(
         match notify_deal(client, settings, &watch, shop, label, &result).await {
             Ok(message_id) => {
                 result.notified_at = Some(result.checked_at.clone());
-                crate::info!("{label} · {name}: Dealalarm gesendet ({:.2} €, ntfy-ID {message_id})", result.price.unwrap_or(0.0));
+                crate::info!("{label} · {name}: Dealalarm gesendet ({:.2} €, {message_id})", result.price.unwrap_or(0.0));
             }
             Err(error) => {
-                crate::error!("{label} · {name}: ntfy-Versand fehlgeschlagen – {error}");
+                crate::error!("{label} · {name}: Benachrichtigung fehlgeschlagen – {error}");
                 result.notify_error = Some(error);
                 // Beim nächsten Lauf erneut versuchen
                 result.alerted = false;

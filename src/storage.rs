@@ -20,6 +20,12 @@ pub struct Settings {
     pub ntfy_topic: String,
     pub ntfy_token: String,
     pub ntfy_priority: i64,
+    /// Home Assistant als zweiter Kanal: Adresse (z. B. http://10.0.0.5:8123), Langzeit-Token und
+    /// Benachrichtigungsdienst (notify.mobile_app_…) – oder statt Token/Dienst eine Webhook-ID
+    pub ha_url: String,
+    pub ha_token: String,
+    pub ha_service: String,
+    pub ha_webhook_id: String,
     /// Adresse, unter der die Oberfläche erreichbar ist (für „Deal-Alarm öffnen“ im Alarm); leer = kein Knopf
     pub public_url: String,
     pub interval_minutes: i64,
@@ -61,6 +67,10 @@ impl Default for Settings {
             ntfy_topic: String::new(),
             ntfy_token: String::new(),
             ntfy_priority: 4,
+            ha_url: String::new(),
+            ha_token: String::new(),
+            ha_service: String::new(),
+            ha_webhook_id: String::new(),
             public_url: String::new(),
             interval_minutes: 120,
             jitter_minutes: 10,
@@ -123,6 +133,8 @@ pub struct Watch {
     pub target_price: f64,
     pub enabled: bool,
     pub ean: String,
+    /// Modellreihe (z. B. „OLED65G6“): alle Varianten mit gleichem Panel zählen; leer = nur genau dieses Gerät
+    pub family: String,
     pub sources: BTreeMap<String, SourceConfig>,
     pub results: BTreeMap<String, ShopResult>,
     pub store_prices: BTreeMap<String, StoreState>,
@@ -137,6 +149,7 @@ impl Default for Watch {
             target_price: 0.0,
             enabled: true,
             ean: String::new(),
+            family: String::new(),
             sources: BTreeMap::new(),
             results: BTreeMap::new(),
             store_prices: BTreeMap::new(),
@@ -349,6 +362,7 @@ impl Storage {
                     target_price: w.target_price,
                     enabled: w.enabled,
                     ean: w.ean.clone(),
+                    family: w.family.clone(),
                     sources: w.sources.clone(),
                     results: w.results.clone(),
                     store_prices: Default::default(),

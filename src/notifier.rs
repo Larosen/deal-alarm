@@ -1,4 +1,7 @@
-//! Versand von Benachrichtigungen über ntfy (https://ntfy.sh).
+//! Versand von Benachrichtigungen über ntfy (https://ntfy.sh) und/oder Home Assistant.
+//!
+//! Es wird an jeden eingerichteten Kanal geschickt. Der Versand gilt als gelungen, sobald
+//! mindestens ein Kanal die Nachricht angenommen hat; Fehler einzelner Kanäle werden protokolliert.
 
 use crate::storage::Settings;
 use serde_json::{json, Value};
@@ -13,8 +16,106 @@ pub struct Message<'a> {
     pub app_link: Option<String>,
 }
 
-/// Sendet eine Nachricht und liefert die Nachrichten-ID, die der ntfy-Server vergeben hat.
+/// Ist ntfy eingerichtet (Topic eingetragen)?
+pub fn ntfy_configured(settings: &Settings) -> bool {
+    !settings.ntfy_topic.trim().is_empty()
+}
+
+/// Ist Home Assistant eingerichtet (Adresse plus Dienst mit Token oder Webhook)?
+pub fn ha_configured(settings: &Settings) -> bool {
+    !settings.ha_url.trim().is_empty()
+        && (!settings.ha_webhook_id.trim().is_empty() || (!settings.ha_service.trim().is_empty() && !settings.ha_token.trim().is_empty()))
+}
+
+/// Sendet an alle eingerichteten Kanäle. Liefert eine kurze Beschreibung der Kanäle, die angenommen haben
+/// (z. B. „ntfy-ID abc123, Home Assistant notify.mobile_app_iphone“).
 pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_>) -> Result<String, String> {
+    let (use_ntfy, use_ha) = (ntfy_configured(settings), ha_configured(settings));
+    if !use_ntfy && !use_ha {
+        return Err("Kein Benachrichtigungskanal eingerichtet – ntfy-Topic oder Home Assistant in den Einstellungen eintragen".into());
+    }
+    let mut ok = Vec::new();
+    let mut errors = Vec::new();
+    if use_ntfy {
+        match send_ntfy(client, settings, &msg).await {
+            Ok(id) => ok.push(format!("ntfy-ID {id}")),
+            Err(e) => errors.push(format!("ntfy: {e}")),
+        }
+    }
+    if use_ha {
+        match send_home_assistant(client, settings, &msg).await {
+            Ok(target) => ok.push(format!("Home Assistant {target}")),
+            Err(e) => errors.push(format!("Home Assistant: {e}")),
+        }
+    }
+    if ok.is_empty() {
+        return Err(errors.join(" · "));
+    }
+    for e in &errors {
+        crate::warn!("Benachrichtigung teilweise fehlgeschlagen – {e}");
+    }
+    Ok(ok.join(", "))
+}
+
+/// Home Assistant: entweder ein Benachrichtigungsdienst über die REST-API (Langzeit-Token) oder ein Webhook,
+/// der eine Automation auslöst. Für die Companion-App werden Link und Knöpfe mitgeschickt.
+pub async fn send_home_assistant(client: &reqwest::Client, settings: &Settings, msg: &Message<'_>) -> Result<String, String> {
+    let base = settings.ha_url.trim().trim_end_matches('/');
+    let click = msg.click.filter(|c| !c.is_empty());
+    let app = msg.app_link.as_deref().filter(|a| !a.is_empty());
+    let mut actions = Vec::new();
+    if let Some(url) = click {
+        actions.push(json!({"action": "URI", "title": "Zum Angebot", "uri": url}));
+    }
+    if let Some(url) = app {
+        actions.push(json!({"action": "URI", "title": "Deal-Alarm öffnen", "uri": url}));
+    }
+    let open = click.or(app);
+    let urgent = settings.ntfy_priority >= 4 || settings.ntfy_priority <= 0;
+    let mut data = json!({
+        "tag": "deal-alarm",
+        "group": "deal-alarm",
+        "push": {"interruption-level": if urgent { "time-sensitive" } else { "active" }},
+        "priority": if urgent { "high" } else { "normal" },
+        "ttl": 0,
+    });
+    if let Some(url) = open {
+        data["url"] = json!(url); // iOS
+        data["clickAction"] = json!(url); // Android
+    }
+    if !actions.is_empty() {
+        data["actions"] = json!(actions);
+    }
+    let webhook = settings.ha_webhook_id.trim();
+    let (request, target) = if !webhook.is_empty() {
+        // Webhook: die Automation in HA bekommt title, message, url und app_url als trigger.json
+        let body = json!({"title": msg.title, "message": msg.message, "url": click, "app_url": app, "tags": msg.tags});
+        (client.post(format!("{base}/api/webhook/{webhook}")).json(&body), "Webhook".to_string())
+    } else {
+        let service = settings.ha_service.trim().trim_start_matches("notify.");
+        let body = json!({"title": msg.title, "message": msg.message, "data": data});
+        (
+            client.post(format!("{base}/api/services/notify/{service}")).bearer_auth(settings.ha_token.trim()).json(&body),
+            format!("notify.{service}"),
+        )
+    };
+    let response = request.timeout(Duration::from_secs(20)).send().await.map_err(|e| format!("{base} nicht erreichbar ({e})"))?;
+    let status = response.status();
+    if status == 401 || status == 403 {
+        return Err(format!("HTTP {} – Langzeit-Zugriffstoken prüfen", status.as_u16()));
+    }
+    if status == 400 || status == 404 {
+        return Err(format!("HTTP {} – Dienst „{target}“ gibt es nicht (Name in HA unter Entwicklerwerkzeuge → Aktionen prüfen)", status.as_u16()));
+    }
+    if !status.is_success() {
+        return Err(format!("HTTP {}", status.as_u16()));
+    }
+    crate::info!("Home Assistant: Nachricht an {target} angenommen");
+    Ok(target)
+}
+
+/// Sendet eine Nachricht an ntfy und liefert die Nachrichten-ID, die der ntfy-Server vergeben hat.
+pub async fn send_ntfy(client: &reqwest::Client, settings: &Settings, msg: &Message<'_>) -> Result<String, String> {
     let server = if settings.ntfy_server.trim().is_empty() { "https://ntfy.sh" } else { settings.ntfy_server.trim() };
     let server = server.trim_end_matches('/');
     let topic = settings.ntfy_topic.trim();
@@ -101,7 +202,7 @@ mod tests {
         let ok = serve(Router::new().route("/", post(|Json(v): Json<Value>| async move {
             Json(json!({"id": "abc123", "topic": v["topic"], "title": v["title"]}))
         }))).await;
-        assert_eq!(send(&client, &settings(ok), msg()).await.unwrap(), "abc123");
+        assert_eq!(send(&client, &settings(ok), msg()).await.unwrap(), "ntfy-ID abc123");
 
         // 200 ohne ntfy-Antwort (z. B. Reverse-Proxy) ist kein Erfolg
         let proxy = serve(Router::new().route("/", post(|| async { "<html>hi</html>" }))).await;
@@ -133,6 +234,59 @@ mod tests {
         assert_eq!(sent["actions"][1]["url"], "https://deals.example/#geraet=w1");
 
         let no_topic = Settings { ntfy_topic: " ".into(), ..Default::default() };
-        assert!(send(&client, &no_topic, msg()).await.is_err());
+        assert!(send(&client, &no_topic, msg()).await.unwrap_err().contains("Kein Benachrichtigungskanal"));
+    }
+
+    async fn recording_server(status: u16) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let store = seen.clone();
+        let router = Router::new().fallback(move |req: axum::extract::Request| {
+            let store = store.clone();
+            async move {
+                let path = req.uri().path().to_string();
+                let auth = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
+                let bytes = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                store.lock().unwrap().push((path, auth, body));
+                (axum::http::StatusCode::from_u16(status).unwrap(), Json(json!([])))
+            }
+        });
+        (serve(router).await, seen)
+    }
+
+    #[tokio::test]
+    async fn home_assistant_service_call_with_link_and_buttons() {
+        let client = reqwest::Client::new();
+        let (url, seen) = recording_server(200).await;
+        let s = Settings { ntfy_topic: String::new(), ha_url: format!("{url}/"), ha_token: "tok".into(), ha_service: "notify.mobile_app_iphone".into(), ..Default::default() };
+        let m = Message { app_link: Some("https://deals.example/#geraet=w1".into()), ..msg() };
+        assert_eq!(send(&client, &s, m).await.unwrap(), "Home Assistant notify.mobile_app_iphone");
+        let calls = seen.lock().unwrap().clone();
+        let (path, auth, body) = &calls[0];
+        assert_eq!(path, "/api/services/notify/mobile_app_iphone");
+        assert_eq!(auth.as_deref(), Some("Bearer tok"));
+        assert_eq!((body["title"].as_str(), body["message"].as_str()), (Some("t"), Some("m")));
+        assert_eq!(body["data"]["url"], "https://x");
+        assert_eq!(body["data"]["clickAction"], "https://x");
+        assert_eq!(body["data"]["actions"][1]["uri"], "https://deals.example/#geraet=w1");
+        assert_eq!(body["data"]["push"]["interruption-level"], "time-sensitive");
+    }
+
+    #[tokio::test]
+    async fn home_assistant_webhook_and_fallback_between_channels() {
+        let client = reqwest::Client::new();
+        let (url, seen) = recording_server(200).await;
+        // Webhook braucht kein Token; ntfy (nicht erreichbar) fällt aus, HA nimmt an: insgesamt Erfolg
+        let s = Settings { ntfy_server: "http://127.0.0.1:9".into(), ntfy_topic: "demo".into(), ha_url: url.clone(), ha_webhook_id: "deal-alarm-geheim".into(), ..Default::default() };
+        assert_eq!(send(&client, &s, msg()).await.unwrap(), "Home Assistant Webhook");
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls[0].0, "/api/webhook/deal-alarm-geheim");
+        assert_eq!(calls[0].2["url"], "https://x");
+
+        // Falscher Dienst: verständlicher Fehler, beide Kanäle im Text
+        let (bad, _) = recording_server(400).await;
+        let s = Settings { ntfy_server: "http://127.0.0.1:9".into(), ntfy_topic: "demo".into(), ha_url: bad, ha_token: "t".into(), ha_service: "mobile_app_x".into(), ..Default::default() };
+        let err = send(&client, &s, msg()).await.unwrap_err();
+        assert!(err.contains("ntfy:") && err.contains("notify.mobile_app_x"), "{err}");
     }
 }
