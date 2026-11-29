@@ -159,3 +159,9 @@ fieldset.article { border-color: var(--accent); }
 
 .plz-hint { display: block; margin-top: 2px; }
 input:disabled { opacity: .5; }
+
+.target-slider { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 4px 0 8px; }
+.target-slider label { font-size: .85em; color: var(--muted); }
+.target-slider input[type=range] { width: 100%; accent-color: var(--accent, currentColor); }
+.target-slider input[type=range]:disabled { opacity: .4; }
+.target-slider output { font-size: .9em; font-variant-numeric: tabular-nums; }

@@ -385,6 +385,7 @@ function openWatchDialog(w) {
   if (w) values.target_price = Number(w.target_price).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   fillForm(watchForm, values);
   fillSourceFields(w);
+  setReference(bestResultPrice(w));
   updatePlzHints();
   $("#watch-dialog-title").textContent = w ? "Gerät bearbeiten" : "Gerät hinzufügen";
   $("#watch-error").textContent = "";
@@ -415,9 +416,59 @@ watchForm.addEventListener("submit", async (ev) => {
 });
 
 // Ein Artikel für alle Shops: Auswahl füllt Name, EAN und die Produkt-Angaben der Quellen
+// ---------- Wunschpreis-Regler ----------
+// Bezugspreis = aktuell bester bekannter Preis (Ergebnisse des Geräts bzw. Preis aus der Suche)
+let referencePrice = null; // { price, shop }
+const parsePrice = (text) => {
+  let t = String(text || "").replace(/[€\s]/g, "");
+  if (!t) return NaN;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if ((t.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(t)) t = t.replace(/\./g, "");
+  return Number(t);
+};
+const roundTarget = (v) => v >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+
+function bestResultPrice(w) {
+  let best = null;
+  for (const [shop, r] of Object.entries((w && w.results) || {})) {
+    if (r && r.available && r.price != null && !r.error && (!best || r.price < best.price)) best = { price: r.price, shop: SHOP_LABELS[shop] || shop };
+  }
+  return best;
+}
+
+function setReference(ref) {
+  referencePrice = ref && ref.price > 0 ? ref : null;
+  updateTargetUi("price");
+}
+
+// source = "slider": Regler bewegt -> Preis setzen; "price": Preis getippt -> Regler nachziehen
+function updateTargetUi(source) {
+  const range = $("#target-range"), out = $("#target-discount"), field = watchForm.elements.target_price;
+  if (!referencePrice) {
+    range.disabled = true;
+    out.textContent = "Sobald ein Preis bekannt ist (Suche oder erste Prüfung), lässt sich der Wunschpreis hier als Rabatt einstellen.";
+    return;
+  }
+  range.disabled = false;
+  const ref = referencePrice.price;
+  if (source === "slider") {
+    field.value = roundTarget(ref * (1 - range.value / 100)).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  const target = parsePrice(field.value);
+  if (!(target > 0)) { out.textContent = `Bester Preis zurzeit ${euro(ref)} (${referencePrice.shop})`; return; }
+  const diff = ref - target, pct = diff / ref * 100;
+  if (source !== "slider") range.value = Math.min(60, Math.max(0, pct));
+  out.textContent = diff > 0
+    ? `${pct.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % bzw. ${euro(diff)} unter dem besten Preis (${euro(ref)}, ${referencePrice.shop})`
+    : `Liegt nicht unter dem besten Preis (${euro(ref)}, ${referencePrice.shop}) – der Alarm käme sofort.`;
+}
+$("#target-range").addEventListener("input", () => updateTargetUi("slider"));
+watchForm.elements.target_price.addEventListener("input", () => updateTargetUi("price"));
+
 function applyArticle(article) {
   const f = watchForm.elements;
   if (article.title) f.name.value = article.title;
+  if (article.price > 0) setReference({ price: article.price, shop: "expert" });
   f.ean.value = article.ean || "";
   const status = [];
   for (const src of SOURCES) {
@@ -534,7 +585,7 @@ async function searchArticle() {
     for (const hit of res.results) {
       const li = document.createElement("li");
       li.textContent = `${hit.title}${hit.ean ? ` · EAN ${hit.ean}` : ""}`;
-      li.addEventListener("click", () => applyArticle({ title: hit.title, ean: hit.ean,
+      li.addEventListener("click", () => applyArticle({ title: hit.title, ean: hit.ean, price: hit.price,
         queries: { [hit.source]: hit.query }, found: { [hit.source]: true } }));
       list.append(li);
     }

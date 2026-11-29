@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn search_hits_are_deduplicated() {
-        let hit = |t: &str, e: &str, q: &str| shops::Hit { title: t.into(), ean: e.into(), query: q.into(), source: "expert".into() };
+        let hit = |t: &str, e: &str, q: &str| shops::Hit { title: t.into(), ean: e.into(), query: q.into(), source: "expert".into(), price: None };
         let hits = vec![
             hit("Apple AirPods Pro 3", "0195950543742", "/a"),
             hit("Apple AirPods Pro 3", "195950543742", "/b"),

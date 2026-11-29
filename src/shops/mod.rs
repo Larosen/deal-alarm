@@ -76,6 +76,9 @@ pub struct Hit {
     pub ean: String,
     pub query: String,
     pub source: String,
+    /// aktueller Preis, falls die Suche ihn mitliefert
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
 }
 
 /// Prüft eine vom Nutzer eingetragene Produkt-Angabe gegen die EAN des Geräts.

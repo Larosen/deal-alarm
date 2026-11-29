@@ -50,6 +50,8 @@ pub struct Article {
     pub url: String,
     /// Hersteller-Artikelnummer (z. B. „GQ65S95HFTXZG“), für den Namensabgleich
     pub mpn: String,
+    /// Onlinepreis aus der Suche (für den Rabatt-Regler beim Anlegen)
+    pub price: Option<f64>,
 }
 
 pub struct Expert {
@@ -77,7 +79,15 @@ fn article_info(article: &Value) -> Article {
         ean: article["internationalArticleNumber"].as_str().unwrap_or("").to_string(),
         url: article["link"].as_str().map(|l| format!("https://www.expert.de{l}")).unwrap_or_default(),
         mpn: article["manufacturerPartNumber"].as_str().unwrap_or("").to_string(),
+        price: None,
     }
+}
+
+/// Treffer der Suche: Artikel plus Onlinepreis (`price.bruttoPrice`, falls mitgeliefert)
+fn suggest_entry(entry: &Value) -> Article {
+    let mut article = article_info(&entry["article"]);
+    article.price = entry["price"]["bruttoPrice"].as_f64().filter(|p| *p > 0.0);
+    article
 }
 
 /// Webcode aus einer expert-URL oder direkter Eingabe ermitteln.
@@ -235,7 +245,7 @@ impl Expert {
         let data: Value = Self::json_body(response).await?;
         Ok(data["articleSuggest"]
             .as_array()
-            .map(|list| list.iter().map(|entry| article_info(&entry["article"])).filter(|a| !a.webcode.is_empty()).collect())
+            .map(|list| list.iter().map(suggest_entry).filter(|a| !a.webcode.is_empty()).collect())
             .unwrap_or_default())
     }
 
@@ -253,7 +263,7 @@ impl Expert {
         let data: Value = Self::json_body(response).await?;
         Ok(data["articleSuggest"]
             .as_array()
-            .map(|list| list.iter().map(|entry| article_info(&entry["article"])).collect())
+            .map(|list| list.iter().map(suggest_entry).collect())
             .unwrap_or_default())
     }
 
@@ -486,7 +496,7 @@ impl Source for Expert {
 
     async fn search(&self, term: &str) -> Option<Result<Vec<Hit>, String>> {
         Some(self.search_articles(term).await.map(|list| {
-            list.into_iter().map(|a| Hit { title: a.title, ean: a.ean, query: a.url, source: "expert".into() }).collect()
+            list.into_iter().map(|a| Hit { title: a.title, ean: a.ean, query: a.url, source: "expert".into(), price: a.price }).collect()
         }))
     }
 
