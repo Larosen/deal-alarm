@@ -274,7 +274,7 @@ export function renderDetail(w, columns, best) {
     else if (!r) msg = "Noch nicht geprüft";
     else msg = r.error || r.detail || "";
     if (r && r.checked_at && c.cls !== "run") msg += ` (geprüft ${when(r.checked_at)})`;
-    if (r && r.notify_error) msg += `. ntfy-Fehler: ${r.notify_error}`;
+    if (r && r.notify_error) msg += `. Benachrichtigung fehlgeschlagen: ${r.notify_error}`;
     text.textContent = msg;
     li.append(nameEl, price, text);
 

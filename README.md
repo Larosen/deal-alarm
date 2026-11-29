@@ -177,7 +177,12 @@ IP vortäuschen.
 Wer den Deal-Alarm aus dem Internet erreichbar macht, sollte `UI_PASSWORD` setzen oder die
 Authentifizierung von Pangolin nutzen.
 
-## ntfy einrichten
+## Benachrichtigungen einrichten
+
+Der Alarm geht an jeden eingerichteten Weg: ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald
+einer angenommen hat. Mit beiden Wegen kommt der Alarm auch dann an, wenn einer gestört ist.
+
+### ntfy
 
 1. ntfy-App (Android/iOS) installieren oder <https://ntfy.sh/app> öffnen.
 2. Ein schwer zu erratendes Topic abonnieren, z. B. `dealalarm-7f3k2q`.
@@ -190,6 +195,26 @@ Verkäufer und den nächstbesten Preis bei den anderen Shops. Ein Tipp auf die N
 Ist in den Einstellungen die **Adresse dieser Oberfläche** eingetragen (z. B. `https://deals.example.org`),
 bekommt jeder Alarm zusätzlich den Knopf „Deal-Alarm öffnen“. Er öffnet die Preistabelle mit dem Gerät
 aufgeklappt (`…/#geraet=<id>`). Zugangsdaten stehen nie in der Nachricht.
+
+### Home Assistant
+
+Läuft Home Assistant im selben Netz (oder auf demselben Server), schickt der Deal-Alarm die Nachricht direkt an die
+Companion-App. Das geht ohne ntfy und ohne Firebase; auf dem iPhone über Apples Push-Dienst.
+
+1. In Home Assistant: Profil → Sicherheit → **Langzeit-Zugriffstoken** erstellen.
+2. Den Namen des Benachrichtigungsdienstes nachsehen: Entwicklerwerkzeuge → Aktionen → `notify.mobile_app_…`.
+3. In den Einstellungen des Deal-Alarms eintragen: **Adresse** (z. B. `http://192.168.1.10:8123`), **Dienst** und
+   **Token**, dann „Testnachricht senden“.
+
+Laufen beide als Docker-Container auf demselben Server, die **IP-Adresse des Servers** eintragen, nicht
+`localhost`: `localhost` zeigt im Container auf den Container selbst.
+
+Die Nachricht enthält einen Link zum Angebot (Antippen) und die Knöpfe „Zum Angebot“ sowie, falls eingetragen,
+„Deal-Alarm öffnen“. Ab Priorität 4 wird sie auf iOS als „zeitkritisch“ zugestellt.
+
+**Alternativ per Webhook:** Statt Dienst und Token eine Webhook-ID eintragen. Der Deal-Alarm schickt `title`,
+`message`, `url` und `app_url` an `/api/webhook/<ID>`; eine Automation mit Webhook-Auslöser kann damit beliebig
+weitermachen (z. B. Sprachausgabe, Licht), die Werte stehen in `trigger.json`.
 
 ## Hinweise
 

@@ -90,3 +90,18 @@ test("Gerätedialog: Shops als kompakte Zeilen mit Kurzstatus", async ({ page })
   await dialog.getByRole("button", { name: "alle" }).click();
   await expect(dialog.locator("#source-count")).toHaveText(/^(\d+) von \1 aktiv$/);
 });
+
+test("Einstellungen: Home Assistant als zweiter Benachrichtigungsweg, Token bleibt verdeckt", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator("input[name=ha_url]").fill("http://192.168.1.10:8123/");
+  await dialog.locator("input[name=ha_service]").fill("notify.mobile_app_iphone");
+  await dialog.locator("input[name=ha_token]").fill("ha-geheim-123");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("input[name=ha_url]")).toHaveValue("http://192.168.1.10:8123");
+  await expect(dialog.locator("input[name=ha_token]")).toHaveValue("••••");
+  expect(await page.content()).not.toContain("ha-geheim-123");
+});

@@ -275,7 +275,7 @@ async fn json_body(request: Request) -> Result<Value, ApiError> {
 fn merge_settings(current: &Settings, body: &Value) -> Result<Settings, ApiError> {
     let mut merged = serde_json::to_value(current).unwrap();
     for (key, value) in body.as_object().into_iter().flatten() {
-        if key == "ntfy_token" && value == TOKEN_MASK {
+        if (key == "ntfy_token" || key == "ha_token") && value == TOKEN_MASK {
             continue;
         }
         if let Some(existing) = merged.get(key).cloned() {
@@ -361,6 +361,9 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
     if !state.settings.ntfy_token.is_empty() {
         data["settings"]["ntfy_token"] = json!(TOKEN_MASK);
     }
+    if !state.settings.ha_token.is_empty() {
+        data["settings"]["ha_token"] = json!(TOKEN_MASK);
+    }
     data["scheduler"]["running"] = json!(app.engine.is_running());
     data["build"] = crate::util::build_info();
     data["activity"] = app.engine.status();
@@ -434,6 +437,11 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(ApiError::bad("Adresse der Oberfläche muss mit https:// oder http:// beginnen"));
     }
+    settings.ha_url = settings.ha_url.trim().trim_end_matches('/').to_string();
+    let ha = settings.ha_url.to_lowercase();
+    if !ha.is_empty() && !(ha.starts_with("https://") || ha.starts_with("http://")) {
+        return Err(ApiError::bad("Home-Assistant-Adresse muss mit http:// oder https:// beginnen, z. B. http://192.168.1.10:8123"));
+    }
     app.storage.set_settings(settings);
     app.scheduler.reschedule();
     Ok(Json(json!({"ok": true})))
@@ -499,12 +507,9 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
         app_link: crate::checker::app_link(&settings, None),
     };
     match notifier::send(&app.client, &settings, message).await {
-        Ok(id) => {
-            let server = if settings.ntfy_server.trim().is_empty() { "https://ntfy.sh" } else { settings.ntfy_server.trim() };
-            Ok(Json(json!({"ok": true, "id": id, "target": format!("{}/{}", server.trim_end_matches('/'), settings.ntfy_topic)})))
-        }
+        Ok(accepted) => Ok(Json(json!({"ok": true, "accepted": accepted}))),
         Err(error) => {
-            crate::warn!("ntfy-Test fehlgeschlagen: {error}");
+            crate::warn!("Testnachricht fehlgeschlagen: {error}");
             Err((StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response())
         }
     }
@@ -775,6 +780,14 @@ mod tests {
         // Maske zurückschicken ändert das Token nicht
         call(&h.app, "PUT", "/api/settings", Some(json!({"ntfy_token": "••••", "plz": "20095"})), None).await;
         assert_eq!(h.storage.get_settings().ntfy_token, "tk_123");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"ha_url": "http://10.0.0.5:8123/", "ha_token": "ha_geheim"})), None).await;
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        assert_eq!(state["settings"]["ha_token"], "••••");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"ha_token": "••••"})), None).await;
+        let saved = h.storage.get_settings();
+        assert_eq!((saved.ha_url.as_str(), saved.ha_token.as_str()), ("http://10.0.0.5:8123", "ha_geheim"));
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"ha_url": "10.0.0.5:8123"})), None).await;
+        assert_eq!(status, 400);
         assert_eq!(h.storage.get_settings().plz, "20095");
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 5})), None).await;
         assert_eq!((status.as_u16(), err["error"].as_str().unwrap()), (400, "Intervall muss mindestens 15 Minuten betragen"));
