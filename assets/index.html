@@ -62,11 +62,17 @@
         <input type="range" id="target-range" min="0" max="60" step="0.5" value="10">
         <output id="target-discount" for="target-range target_price"></output>
       </div>
-      <p class="hint">Der Artikel wird bei allen angehakten Shops zusammen geprüft. Fehlt unten eine Produkt-URL, sucht der Deal-Alarm den Artikel dort über die EAN.</p>
     </fieldset>
 
-    <!-- Felder je Quelle: werden aus /api/sources erzeugt -->
-    <div id="source-fields"></div>
+    <section class="sources">
+      <div class="sources-head">
+        <h3>Shops <span id="source-count" class="muted"></span></h3>
+        <span class="sources-quick"><button type="button" class="link-btn" id="sources-all">alle</button> <button type="button" class="link-btn" id="sources-none">keine</button></span>
+      </div>
+      <p class="hint">Angehakte Shops werden zusammen geprüft. Ohne eigenen Link sucht der Deal-Alarm über die EAN, sonst über den Namen. Aufklappen für Link und Optionen.</p>
+      <!-- Zeilen je Quelle: werden aus /api/sources erzeugt -->
+      <div id="source-fields"></div>
+    </section>
 
     <label class="inline"><input type="checkbox" name="enabled" checked> Überwachung aktiv</label>
     <p id="watch-error" class="error"></p>

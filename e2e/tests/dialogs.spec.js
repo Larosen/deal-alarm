@@ -66,3 +66,27 @@ test("Einstellungen: Adresse der Oberfläche wird gespeichert", async ({ page })
   await page.getByRole("button", { name: "Einstellungen" }).click();
   await expect(dialog.locator("input[name=public_url]")).toHaveValue("https://deals.example.org");
 });
+
+test("Gerätedialog: Shops als kompakte Zeilen mit Kurzstatus", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("tr.item", { hasText: "GQ65S95HFTXZG" }).click();
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  const dialog = page.locator("#watch-dialog");
+  const euronics = dialog.locator('details.src[data-source="euronics"]');
+  await expect(euronics).not.toHaveAttribute("open", "");
+  await expect(euronics.locator(".src-status")).toContainText("zuletzt 1.679,00 €");
+  // Haken setzen klappt die Zeile nicht auf, ändert aber den Status
+  await euronics.getByRole("checkbox").uncheck();
+  await expect(euronics).not.toHaveAttribute("open", "");
+  await expect(euronics.locator(".src-status")).toHaveText("wird nicht geprüft");
+  await euronics.getByRole("checkbox").check();
+  // Aufklappen zeigt die Produkt-Angabe; eigener Link erscheint im Status
+  await euronics.locator("summary").click({ position: { x: 400, y: 10 } });
+  await expect(euronics).toHaveAttribute("open", "");
+  await euronics.locator('[data-field="query"]').fill("https://www.euronics.de/tv/samsung-gq65s95h-123");
+  await expect(euronics.locator(".src-status")).toContainText("Link: euronics.de/…");
+  await dialog.getByRole("button", { name: "keine" }).click();
+  await expect(dialog.locator("#source-count")).toHaveText(/^0 von \d+ aktiv$/);
+  await dialog.getByRole("button", { name: "alle" }).click();
+  await expect(dialog.locator("#source-count")).toHaveText(/^(\d+) von \1 aktiv$/);
+});
