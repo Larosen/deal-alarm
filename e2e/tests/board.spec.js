@@ -1,0 +1,54 @@
+// Preistabelle: Übersicht, Farben, Aufklappen, Aktionen
+const { test, expect } = require("@playwright/test");
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#board-body tr.item")).toHaveCount(5);
+});
+
+test("zeigt Geräte, Shops und Zusammenfassung", async ({ page }) => {
+  await expect(page.locator("#summary")).toHaveText("5 Geräte, 2 davon zum Wunschpreis");
+  const head = page.locator("#board-head th");
+  await expect(head).toContainText(["Gerät", "Wunschpreis", "Bester Preis", "expert", "Euronics", "Amazon", "MediaMarkt", "Saturn", "idealo", "mydealz"]);
+  const s94 = page.locator("tr.item", { hasText: "GQ65S94HAEXZG" });
+  await expect(s94.locator("td.best")).toContainText("1.379");
+  await expect(s94.locator("td.best")).toContainText("21 € unter Wunsch");
+  await expect(s94.locator("td.cell.hit")).toHaveCount(1);
+  await expect(s94.locator("td.cell.warn").first()).toContainText("anderes Gerät");
+  const s95 = page.locator("tr.item", { hasText: "GQ65S95HFTXZG" });
+  await expect(s95.locator("td.cell.top")).toContainText("1.679");
+  await expect(s95.locator("td.best")).toContainText("darüber");
+});
+
+test("Aufklappen zeigt Preisskala, Details und bleibt nach dem Neuladen offen", async ({ page }) => {
+  const row = page.locator("tr.item", { hasText: "GQ65S95HFTXZG" });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const detail = page.locator("tr.detail:not([hidden])");
+  await expect(detail.locator(".scale .wishline")).toContainText("Wunsch 1.500,00 €");
+  await expect(detail.locator(".scale .dot")).toHaveCount(4); // MediaMarkt und Saturn teilen sich einen Punkt
+  await expect(detail.locator(".shoplist li")).toHaveCount(7);
+  await expect(detail.getByRole("button", { name: /Alle Filialpreise/ })).toBeVisible();
+  await page.reload();
+  await expect(page.locator("tr.detail:not([hidden]) .scale")).toBeVisible();
+  // per Tastatur wieder zuklappen
+  await page.locator("tr.item", { hasText: "GQ65S95HFTXZG" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("tr.detail:not([hidden])")).toHaveCount(0);
+});
+
+test("Händler-Variante wird angeboten, aber nicht als Preis gezählt", async ({ page }) => {
+  await page.locator("tr.item", { hasText: "GQ65S94HAEXZG" }).click();
+  const detail = page.locator("tr.detail:not([hidden])");
+  await expect(detail.getByRole("button", { name: "Als Euronics-Produkt übernehmen" })).toBeVisible();
+  await expect(detail.locator(".shoplist li.warn").first()).toContainText("anderen Gerät");
+});
+
+test("Pausieren und Fortsetzen", async ({ page }) => {
+  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  await row.click();
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Pausieren" }).click();
+  await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" })).toHaveClass(/paused/);
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Fortsetzen" }).click();
+  await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" })).not.toHaveClass(/paused/);
+});

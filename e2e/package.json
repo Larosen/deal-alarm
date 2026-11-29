@@ -1,0 +1,11 @@
+{
+  "name": "deal-alarm-e2e",
+  "private": true,
+  "description": "Oberflächen-Tests im Browser (Playwright) gegen das gebaute Programm",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

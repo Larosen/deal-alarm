@@ -222,6 +222,15 @@ Die Quellen liegen in `src/shops/`, die Weboberfläche in `assets/`. Ein bestehe
 Python-Version wird beim ersten Start automatisch ins neue Format übernommen (Geräte, Preise, Verlauf und
 Einstellungen bleiben erhalten; Amazon ist dort zunächst aus und lässt sich pro Gerät aktivieren).
 
+### Oberflächen-Tests
+
+`e2e/` enthält Browser-Tests (Playwright) gegen das gebaute Programm mit Testgeräten aus `e2e/fixtures/state.json`
+(automatische Prüfung aus, keine echten Shop-Abfragen). Sie laufen auch auf GitHub.
+
+```bash
+cargo build && cd e2e && npm ci && npx playwright install chromium && npx playwright test
+```
+
 ### Diagnosemodus und echte Testdaten
 
 Die Shops blocken Rechenzentrums-IPs; getestet wird deshalb gegen gespeicherte echte Seiten:
