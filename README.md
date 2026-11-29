@@ -15,6 +15,9 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   darüber), Bernstein = Problem. Ein Klick auf ein Gerät zeigt eine Preisskala (alle Shops und der Wunschpreis auf
   einer Achse), die Details je Shop und die Aktionen. Auf dem Handy zeigt die Übersicht Gerät und besten Preis.
 - **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
+- **Alle Filialpreise:** sortierbar nach Preis, Entfernung oder Prüfzeit, mit Umkreis-Filter (25 bis 200 km) und
+  Suche nach Filiale oder Ort. Die günstigste aktuelle Filiale ist markiert, darüber steht die günstigste im Umkreis
+  von 50 km mit dem Aufpreis zur günstigsten insgesamt. Entfernungen gibt es, wenn eine PLZ eingetragen ist.
 
 - **Ein Artikel, alle Shops:** Suchbegriff, EAN oder eine Produkt-URL von expert, Euronics, media@home oder Amazon
   eingeben – der Deal-Alarm ordnet den Artikel über die EAN automatisch den Shops zu und prüft sie zusammen

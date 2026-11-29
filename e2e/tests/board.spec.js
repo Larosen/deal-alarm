@@ -28,7 +28,7 @@ test("Aufklappen zeigt Preisskala, Details und bleibt nach dem Neuladen offen", 
   await expect(detail.locator(".scale .wishline")).toContainText("Wunsch 1.500,00 €");
   await expect(detail.locator(".scale .dot")).toHaveCount(4); // MediaMarkt und Saturn teilen sich einen Punkt
   await expect(detail.locator(".shoplist li")).toHaveCount(7);
-  await expect(detail.getByRole("button", { name: /Alle Filialpreise/ })).toBeVisible();
+  await expect(detail.getByRole("button", { name: /Alle Filialpreise/ })).toHaveCount(2);
   await page.reload();
   await expect(page.locator("tr.detail:not([hidden]) .scale")).toBeVisible();
   // per Tastatur wieder zuklappen
