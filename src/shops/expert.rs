@@ -227,6 +227,27 @@ impl Expert {
     /// ältere Schnittstelle `/api/search/suggest`. Laut Shop-Bericht (28.11.2026) liefert die ältere zu
     /// „GQ65S95HFTXZG“ den 55-Zoll-Artikel – deshalb wird jeder Treffer per Name/Modellnummer geprüft.
     pub async fn search_articles(&self, term: &str) -> Result<Vec<Article>, String> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = super::common::shop_query(term);
+        let mut found = self.search_articles_as_typed(&term).await?;
+        if found.is_empty() {
+            // Die expert-Suche unterscheidet teils Groß-/Kleinschreibung („Ix 2500“ findet „iX 2500“ nicht):
+            // dann noch klein- und großgeschrieben versuchen (je eine Anfrage beim Onlineshop)
+            for variant in super::common::case_variants(&term) {
+                if let Ok(list) = self.suggest_articles(&variant, ONLINE_STORE).await {
+                    if !list.is_empty() {
+                        crate::info!("expert: Suche „{term}“ ohne Treffer, „{variant}“ mit {} Treffern", list.len());
+                        found = list;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    async fn search_articles_as_typed(&self, term: &str) -> Result<Vec<Article>, String> {
+        let term = &term.to_string();
         if let Ok(list) = self.suggest_articles(term, ONLINE_STORE).await {
             if !list.is_empty() {
                 return Ok(list);
@@ -823,6 +844,24 @@ mod tests {
         }));
         let expert = Expert::new(&serve(router).await, "expert-test-7");
         assert!(expert.find_by_name("Samsung GQ65S95HFTXZG").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn search_retries_other_letter_case() {
+        // Suche unterscheidet Groß-/Kleinschreibung: nur „IX 2500“ (bzw. „ix 2500“) findet den Artikel „iX 2500“
+        let router = Router::new()
+            .route("/api/search/suggest", get(|| async { Json(json!({"articleSuggest": []})) }))
+            .route("/api/search/suggests/article", get(|Query(q): Query<HashMap<String, String>>| async move {
+                if q["q"] != "ix 2500" || q["storeId"] != ONLINE_STORE {
+                    return Json(json!({"articleSuggest": []}));
+                }
+                Json(json!({"articleSuggest": [{"article": {"webcode": "12345678901", "title": "iX 2500 Akku-Schrauber",
+                    "manufacturerPartNumber": "IX2500", "internationalArticleNumber": "4000000000001", "link": "/p/12345678901.html"}}]}))
+            }));
+        let expert = Expert::new(&serve(router).await, "expert-test-case");
+        let hits = expert.search_articles("Ix 2500").await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].webcode, "12345678901");
     }
 
     #[tokio::test]

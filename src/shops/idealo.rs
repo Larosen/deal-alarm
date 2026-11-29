@@ -342,6 +342,8 @@ impl Idealo {
 
     /// Suche bei idealo: führt sie direkt auf eine Produktseite, ist das der einzige Treffer.
     async fn search(&self, limiter: &AdaptiveLimiter, term: &str) -> Result<Vec<(String, String)>, CheckError> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         let url = format!("{}/preisvergleich/MainSearchProductCategory.html", self.base);
         let Some((page, final_url)) = self.fetch(limiter, &url, &[("q", term)]).await? else { return Ok(vec![]) };
         if is_product_page(&final_url) {

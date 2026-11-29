@@ -631,6 +631,8 @@ impl Euronics {
     /// Suchtreffer (Pfad, Titel) im Onlineshop. Zuerst die Live-Suche des Suchfelds (`/ajax_search`,
     /// nicht hinter der AWS WAF), sonst die normale Suche. `None`, wenn beides gesperrt ist.
     async fn search(&self, settings: &Settings, term: &str, stores: &[Market]) -> Result<Option<Vec<(String, String)>>, CheckError> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         let ajax_url = format!("{}/ajax_search?sSearch={}", self.base, urlencoding::encode(term));
         let limiter = self.limiter(settings, &ajax_url);
         match Self::get(&self.client, &limiter, &ajax_url, true).await {

@@ -399,6 +399,8 @@ impl Amazon {
     }
 
     async fn search(&self, limiter: &AdaptiveLimiter, term: &str) -> Result<Vec<SearchResult>, CheckError> {
+        // Modellnummern in Großbuchstaben, wie die Shops sie führen (Eingabe „oled65g6“ findet sonst teils nichts)
+        let term = &super::common::shop_query(term);
         let url = format!("{}/s", self.base);
         let (page, _) = self.fetch(limiter, &url, &[("k", term)]).await?.ok_or_else(|| CheckError::lookup("Amazon-Suche nicht erreichbar"))?;
         // Winzige Seite ohne Treffer und ohne „Keine Ergebnisse“: das ist eine Sperr-/Prüfseite, kein leeres Ergebnis
