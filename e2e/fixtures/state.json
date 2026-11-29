@@ -1,0 +1,674 @@
+{
+ "settings": {
+  "scheduler_enabled": false,
+  "interval_minutes": 120,
+  "ntfy_topic": "e2e-test-topic",
+  "ntfy_server": "http://127.0.0.1:9"
+ },
+ "watches": [
+  {
+   "id": "a1",
+   "name": "Samsung GQ65S94HAEXZG S94H Vision AI Smart TV (2026) OLED TV",
+   "target_price": 1400.0,
+   "enabled": true,
+   "ean": "8806099106294",
+   "sources": {
+    "amazon": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "euronics": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "expert": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "idealo": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mediamarkt": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mydealz": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "saturn": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    }
+   },
+   "results": {
+    "amazon": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Bei Amazon nicht gefunden",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "euronics": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Die eingetragene Euronics-URL gehört zu einem anderen Gerät („GQ65S93DAT 163 cm (65) OLED-TV“, EAN 8806095440927 statt 8806099106294). Falls es dasselbe Gerät ist (Händler-Variante), bitte bestätigen – bis dahin gibt es hier keinen Preis und keinen Alarm.",
+     "suggestion": {
+      "url": "https://www.euronics.de/x",
+      "title": "GQ65S93DAT"
+     },
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "expert": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "8806099106294",
+     "price": 1379.0,
+     "available": true,
+     "detail": "expert THEINER Vilshofen, versandfähig, 132 passende Angebote",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": true,
+     "alerted": false,
+     "alert_price": null
+    },
+    "idealo": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "idealo hat die Anfragen um 08:31 abgelehnt (HTTP 403). Damit die Sperre nicht länger wird, fragt der Deal-Alarm idealo erst ab 29.11. 11:31 wieder an.",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mediamarkt": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Bei MediaMarkt nicht gefunden (Suche nach „8806099106294“ ohne passenden Treffer)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mydealz": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "Kein passender Deal (30 Deals zu „Samsung S94H“ gefunden)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "saturn": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Bei Saturn nicht gefunden (Suche nach „8806099106294“ ohne passenden Treffer)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    }
+   },
+   "store_prices": {},
+   "history": []
+  },
+  {
+   "id": "a2",
+   "name": "Samsung GQ65S95HFTXZG S95H Vision AI Smart TV (2026) OLED TV",
+   "target_price": 1500.0,
+   "enabled": true,
+   "ean": "8806099134839",
+   "sources": {
+    "amazon": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "euronics": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "expert": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "idealo": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mediamarkt": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mydealz": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "saturn": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    }
+   },
+   "results": {
+    "amazon": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1929.0,
+     "available": true,
+     "detail": "Neuware (Drittanbieter) · Best of Electronic",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "euronics": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1679.0,
+     "available": true,
+     "detail": "EURONICS Pick & Go Tonhaus Melodie (+1 Filialen), 129 Märkte mit Angebot",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "expert": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1698.0,
+     "available": true,
+     "detail": "expert Beck Wertheim-Bestenheid, versandfähig, 198 passende Angebote",
+     "scan": {
+      "planned": 348,
+      "checked": 346,
+      "failed": 2,
+      "aborted": false,
+      "offers": 198,
+      "total": 348,
+      "known": 348
+     },
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "idealo": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "idealo hat die Anfragen um 08:31 abgelehnt (HTTP 403). Damit die Sperre nicht länger wird, fragt der Deal-Alarm idealo erst ab 29.11. 11:31 wieder an.",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mediamarkt": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1699.0,
+     "available": true,
+     "detail": "Onlineshop (Versand nicht eingerechnet)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mydealz": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "Kein passender Deal",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "saturn": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1699.0,
+     "available": true,
+     "detail": "Onlineshop (Versand nicht eingerechnet)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    }
+   },
+   "store_prices": {},
+   "history": []
+  },
+  {
+   "id": "a3",
+   "name": "Samsung GMR65R85HAUXZG R85H Vision AI Smart TV (2026) Micro RGB TV",
+   "target_price": 900.0,
+   "enabled": true,
+   "ean": "8806099100001",
+   "sources": {
+    "amazon": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "euronics": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "expert": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "idealo": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mediamarkt": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mydealz": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "saturn": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    }
+   },
+   "results": {
+    "amazon": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "Keine Angebote bei Amazon",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "euronics": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 949.0,
+     "available": true,
+     "detail": "Euronics Onlineshop, 170 Märkte mit Angebot",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "expert": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 949.0,
+     "available": true,
+     "detail": "expert Beck Würzburg, versandfähig, 117 passende Angebote",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "idealo": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "idealo hat die Anfragen um 08:31 abgelehnt (HTTP 403). Damit die Sperre nicht länger wird, fragt der Deal-Alarm idealo erst ab 29.11. 11:31 wieder an.",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mediamarkt": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 949.0,
+     "available": true,
+     "detail": "Onlineshop",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mydealz": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 836.9,
+     "available": true,
+     "detail": "Gamingoase · 59° · Samsung R85H 65 Zoll Micro RGB Smart TV",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": true,
+     "alerted": false,
+     "alert_price": null
+    },
+    "saturn": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 949.0,
+     "available": true,
+     "detail": "Onlineshop",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    }
+   },
+   "store_prices": {},
+   "history": []
+  },
+  {
+   "id": "a4",
+   "name": "LG OLED65G68LW evo AI G6 4K Smart TV 2026 OLED TV",
+   "target_price": 1200.0,
+   "enabled": true,
+   "ean": "8806096686102",
+   "sources": {
+    "amazon": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "euronics": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "expert": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "idealo": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mediamarkt": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mydealz": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "saturn": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    }
+   },
+   "results": {
+    "amazon": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Amazon blockiert die Anfragen (Captcha/Prüfseite/HTTP 503)",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "euronics": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1677.0,
+     "available": true,
+     "detail": "Bücker Hausgeräte (+3 Filialen), 93 Märkte mit Angebot",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "expert": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 1719.0,
+     "available": true,
+     "detail": "expert Pasternak Bochum, versandfähig, 153 passende Angebote",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "idealo": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "idealo hat die Anfragen um 08:31 abgelehnt (HTTP 403). Damit die Sperre nicht länger wird, fragt der Deal-Alarm idealo erst ab 29.11. 11:31 wieder an.",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mediamarkt": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Bei MediaMarkt nicht gefunden",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "mydealz": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "Kein passender Deal",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "saturn": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": null,
+     "available": false,
+     "detail": "",
+     "error": "Bei Saturn nicht gefunden",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    }
+   },
+   "store_prices": {},
+   "history": []
+  },
+  {
+   "id": "a5",
+   "name": "Apple AirPods Pro 3",
+   "target_price": 170.0,
+   "enabled": false,
+   "ean": "0195950543742",
+   "sources": {
+    "amazon": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "euronics": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "expert": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "idealo": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mediamarkt": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "mydealz": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    },
+    "saturn": {
+     "enabled": true,
+     "query": "",
+     "options": {},
+     "confirmed": ""
+    }
+   },
+   "results": {
+    "amazon": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 179.0,
+     "available": true,
+     "detail": "Neuware (verkauft von Amazon) · Amazon",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    },
+    "expert": {
+     "title": "",
+     "url": "https://example.invalid",
+     "ean": "",
+     "price": 195.99,
+     "available": true,
+     "detail": "expert Ellinghaus Gevelsberg, versandfähig, 96 passende Angebote",
+     "checked_at": "2026-11-29T10:05:00+01:00",
+     "is_deal": false,
+     "alerted": false,
+     "alert_price": null
+    }
+   },
+   "store_prices": {},
+   "history": []
+  }
+ ],
+ "scheduler": {
+  "last_start": null,
+  "last_end": "2026-11-29T10:05:00+01:00",
+  "next_run": "2026-11-29T11:30:55+00:00"
+ }
+}
