@@ -349,7 +349,7 @@ impl Engine {
 
     async fn run_one(&self, source: &Arc<dyn Source>, id: &str) {
         let Some(watch) = self.storage.get_watch(id) else { return };
-        if !source.is_active(&watch) {
+        if !source.is_active(&watch) || !self.storage.get_settings().source_on(source.id()) {
             return;
         }
         activity::set_progress(
@@ -379,7 +379,9 @@ impl Engine {
             return false;
         }
         self.storage.update_scheduler(|s| s.last_start = Some(now_iso()));
-        for source in &self.sources {
+        let settings = self.storage.get_settings();
+        // Quellen unter „ganz aus“ werden gar nicht erst eingereiht (keine Warteschlange, keine Protokollzeilen)
+        for source in self.sources.iter().filter(|s| settings.source_on(s.id())) {
             for watch in &watches {
                 self.workers[source.id()].enqueue(&watch.id, watch_id.is_some());
             }

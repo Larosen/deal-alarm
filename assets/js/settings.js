@@ -1,6 +1,6 @@
 // Deal-Alarm Oberfläche – Modul „settings“
 import { $, api, fillForm, readForm } from "./core.js";
-import { load, state } from "./main.js";
+import { SOURCES, load, state } from "./main.js";
 
 // ---------- Einstellungen ----------
 export const settingsDialog = $("#settings-dialog");
@@ -24,10 +24,27 @@ export async function showWhoami() {
   } catch (e) { out.textContent = e.message; }
 }
 
+// „Quelle ganz aus“: ein Schalter je Quelle; nicht angehakt = für alle Geräte aus
+function buildSourceToggles() {
+  const off = new Set(state.settings.disabled_sources || []);
+  $("#source-toggles").replaceChildren(...SOURCES.map((s) => {
+    const label = Object.assign(document.createElement("label"), { className: "inline" });
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: !off.has(s.id) });
+    box.dataset.sourceToggle = s.id;
+    label.append(box, ` ${s.label}`);
+    return label;
+  }));
+}
+export function readSettings() {
+  const disabled = [...document.querySelectorAll("[data-source-toggle]")].filter((b) => !b.checked).map((b) => b.dataset.sourceToggle);
+  return { ...readForm(settingsForm), disabled_sources: disabled };
+}
+
 $("#btn-settings").addEventListener("click", () => openSettings());
 export function openSettings() {
   settingsForm.reset();
   fillForm(settingsForm, state.settings);
+  buildSourceToggles();
   $("#limiter-info").textContent = Object.entries(state.limiters || {})
     .map(([n, l]) => `${n}: aktuell ${l.rate_per_min}/min, ${l.requests} Anfragen, ${l.throttled}× gedrosselt${l.paused ? " (Pause)" : ""}`)
     .join(" · ");
@@ -41,7 +58,7 @@ export function openSettings() {
 settingsForm.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("PUT", "/api/settings", readForm(settingsForm));
+    await api("PUT", "/api/settings", readSettings());
     settingsDialog.close();
     await load();
   } catch (e) { $("#settings-error").textContent = e.message; }
@@ -74,7 +91,7 @@ $("#btn-test-notify").addEventListener("click", async () => {
   const out = $("#test-result");
   out.textContent = "Speichere & sende …";
   try {
-    await api("PUT", "/api/settings", readForm(settingsForm));
+    await api("PUT", "/api/settings", readSettings());
     const res = await api("POST", "/api/test-notify");
     // Ergebnis je Weg, damit ein kaputter Weg nicht hinter einem funktionierenden verschwindet
     out.replaceChildren(...res.channels.map((c) => Object.assign(document.createElement("span"), {

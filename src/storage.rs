@@ -60,6 +60,15 @@ pub struct Settings {
     pub price_max_age_hours: i64,
     /// Abholung im Umkreis (km um die PLZ): dort vorrätige Filialen zählen ohne Versand; 0 = Versand immer einrechnen
     pub pickup_km: i64,
+    /// Quellen, die ganz aus sind (für alle Geräte), z. B. ["idealo"]
+    pub disabled_sources: Vec<String>,
+}
+
+impl Settings {
+    /// Ist die Quelle insgesamt eingeschaltet (nicht unter „ganz aus“)?
+    pub fn source_on(&self, id: &str) -> bool {
+        !self.disabled_sources.iter().any(|s| s == id)
+    }
 }
 
 impl Default for Settings {
@@ -92,6 +101,7 @@ impl Default for Settings {
             mydealz_rate_per_min: 6,
             price_max_age_hours: 24,
             pickup_km: 0,
+            disabled_sources: Vec::new(),
             no_offer_recheck_hours: 12,
         }
     }

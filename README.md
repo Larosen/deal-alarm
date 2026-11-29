@@ -61,7 +61,9 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   48 Geräte am Tag). Lehnt idealo ab (HTTP 403), pausiert der Deal-Alarm idealo für 3 Stunden, statt die Sperre
   mit weiteren Anfragen zu verlängern; lehnt idealo direkt danach wieder ab, verdoppelt sich die Pause (bis zu
   24 Stunden). Die Pause ist im Datenordner gemerkt (`idealo-pause.json`) und gilt auch nach einem Neustart oder
-  Update. Status, Größe und Titel der Antwort stehen im Protokoll. Eine Prüfung braucht ein bis drei Anfragen
+  Update. Status, Größe und Titel der Antwort stehen im Protokoll. Lehnt idealo dauerhaft ab, idealo unter Einstellungen → **Quellen** ganz
+  ausschalten (gilt für alle Geräte; die Angaben am Gerät bleiben erhalten). Jede andere Quelle lässt sich dort genauso
+  abschalten. Eine Prüfung braucht ein bis drei Anfragen
   (Suche, Angebotsseite).
 - **MediaMarkt** und **Saturn**: Onlinepreis, Produkt-URL oder automatisch über EAN/Gerätename (EAN wird auf der
   Produktseite geprüft). Preise je Markt bietet nur eine Schnittstelle, die ohne Anmeldung gesperrt ist.

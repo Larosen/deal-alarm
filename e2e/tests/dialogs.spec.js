@@ -148,3 +148,24 @@ test("Testnachricht zeigt das Ergebnis je Benachrichtigungsweg", async ({ page }
   await dialog.locator("input[name=ha_url]").fill("");
   await dialog.getByRole("button", { name: "Speichern" }).click();
 });
+
+test("Quelle ganz aus: idealo verschwindet aus Tabelle und zählt nicht mehr", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator('#source-toggles [data-source-toggle="idealo"]').uncheck();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(0);
+  // im Gerätedialog als „ganz aus“ gekennzeichnet
+  await page.locator("tr.item", { hasText: "LG OLED65G68LW" }).click();
+  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await expect(page.locator('details.src[data-source="idealo"] .src-status')).toHaveText("in den Einstellungen ganz aus");
+  await page.locator("#watch-dialog").getByRole("button", { name: "Abbrechen" }).click();
+  // wieder einschalten
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await dialog.locator('#source-toggles [data-source-toggle="idealo"]').check();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(1);
+});
