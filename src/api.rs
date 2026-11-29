@@ -32,6 +32,23 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("log.js", include_str!("../assets/js/log.js")),
 ];
 
+/// Schriften (IBM Plex, SIL Open Font License, siehe assets/fonts/OFL.txt).
+const FONTS: &[(&str, &[u8])] = &[
+    ("ibm-plex-sans-latin-400-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-400-normal.woff2")),
+    ("ibm-plex-sans-latin-500-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-500-normal.woff2")),
+    ("ibm-plex-sans-latin-600-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-latin-600-normal.woff2")),
+    ("ibm-plex-sans-condensed-latin-500-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2")),
+    ("ibm-plex-sans-condensed-latin-600-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2")),
+];
+
+async fn font_file(Path(name): Path<String>) -> Response {
+    match FONTS.iter().find(|(n, _)| *n == name) {
+        // Schriftdateien ändern sich nie unter demselben Namen: ein Jahr im Browser behalten
+        Some((_, bytes)) => ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], *bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn js_module(Path(name): Path<String>) -> Response {
     match JS_MODULES.iter().find(|(n, _)| *n == name) {
         Some((_, code)) => ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], *code).into_response(),
@@ -159,6 +176,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version", get(|| async { Json(crate::util::build_info()) }))
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
         .route("/static/js/{name}", get(js_module))
+        .route("/static/fonts/{name}", get(font_file))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
         .route("/api/sources", get(|| async { Json(json!(shops::all().iter().map(|s| s.info()).collect::<Vec<_>>())) }))
@@ -410,6 +428,12 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if settings.interval_minutes < 15 {
         return Err(ApiError::bad("Intervall muss mindestens 15 Minuten betragen"));
     }
+    let mut settings = settings;
+    settings.public_url = settings.public_url.trim().trim_end_matches('/').to_string();
+    let url = settings.public_url.to_lowercase();
+    if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ApiError::bad("Adresse der Oberfläche muss mit https:// oder http:// beginnen"));
+    }
     app.storage.set_settings(settings);
     app.scheduler.reschedule();
     Ok(Json(json!({"ok": true})))
@@ -472,6 +496,7 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
         message: "Wenn du das liest, funktionieren die Benachrichtigungen. 🎉",
         click: None,
         tags: &["white_check_mark"],
+        app_link: crate::checker::app_link(&settings, None),
     };
     match notifier::send(&app.client, &settings, message).await {
         Ok(id) => {
@@ -753,6 +778,10 @@ mod tests {
         assert_eq!(h.storage.get_settings().plz, "20095");
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 5})), None).await;
         assert_eq!((status.as_u16(), err["error"].as_str().unwrap()), (400, "Intervall muss mindestens 15 Minuten betragen"));
+        let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": "deals.example.org"})), None).await;
+        assert_eq!(status, 400, "{err}");
+        call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": " https://deals.example.org/ "})), None).await;
+        assert_eq!(h.storage.get_settings().public_url, "https://deals.example.org");
         let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": "x"})), None).await;
         assert_eq!(status, 400);
     }
@@ -780,6 +809,11 @@ mod tests {
         }
         let missing = h.app.clone().oneshot(HttpRequest::builder().uri("/static/js/gibtsnicht.js").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(missing.status(), 404);
+        let font = h.app.clone().oneshot(HttpRequest::builder().uri("/static/fonts/ibm-plex-sans-latin-400-normal.woff2").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(font.status(), 200);
+        assert_eq!(font.headers()[header::CONTENT_TYPE], "font/woff2");
+        let bytes = font.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..4], b"wOF2");
     }
 
     #[tokio::test]

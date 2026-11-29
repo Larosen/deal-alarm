@@ -178,7 +178,12 @@ Authentifizierung von Pangolin nutzen.
 3. Dasselbe Topic in den Einstellungen eintragen. Für einen eigenen Server mit Zugriffsschutz
    Server-URL und Access-Token angeben.
 
-Der Dealalarm enthält Gerät, Preis, Wunschpreis und Filiale. Ein Tipp auf die Nachricht öffnet das Angebot.
+Der Dealalarm nennt Gerät, Preis und Shop, die Ersparnis zum Wunschpreis in Euro und Prozent, Filiale bzw.
+Verkäufer und den nächstbesten Preis bei den anderen Shops. Ein Tipp auf die Nachricht öffnet das Angebot.
+
+Ist in den Einstellungen die **Adresse dieser Oberfläche** eingetragen (z. B. `https://deals.example.org`),
+bekommt jeder Alarm zusätzlich den Knopf „Deal-Alarm öffnen“. Er öffnet die Preistabelle mit dem Gerät
+aufgeklappt (`…/#geraet=<id>`). Zugangsdaten stehen nie in der Nachricht.
 
 ## Hinweise
 
@@ -218,7 +223,9 @@ Der Dealalarm enthält Gerät, Preis, Wunschpreis und Filiale. Ein Tipp auf die 
 cargo test
 ```
 
-Die Quellen liegen in `src/shops/`, die Weboberfläche in `assets/`. Ein bestehender `state.json` aus der
+Die Quellen liegen in `src/shops/`, die Weboberfläche in `assets/` (`index.html`, `style.css`, Module unter
+`assets/js/`, Schriften IBM Plex unter `assets/fonts/` mit SIL Open Font License). Alles wird beim Bauen ins
+Programm eingebettet; die Oberfläche lädt nichts von fremden Servern. Ein bestehender `state.json` aus der
 Python-Version wird beim ersten Start automatisch ins neue Format übernommen (Geräte, Preise, Verlauf und
 Einstellungen bleiben erhalten; Amazon ist dort zunächst aus und lässt sich pro Gerät aktivieren).
 

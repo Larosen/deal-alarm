@@ -4,9 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Deal-Alarm</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="preload" href="/static/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -98,6 +96,8 @@
           </select>
         </label>
       </div>
+      <label>Adresse dieser Oberfläche <span class="muted">(optional, für den Knopf „Deal-Alarm öffnen“ im Alarm)</span>
+        <input name="public_url" type="url" placeholder="https://deals.example.org" inputmode="url"></label>
       <button type="button" id="btn-test-notify">Testnachricht senden</button>
       <span id="test-result" class="muted"></span>
     </fieldset>

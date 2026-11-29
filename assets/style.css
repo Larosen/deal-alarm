@@ -1,5 +1,12 @@
 /* Deal-Alarm – „Kurszettel“: Geräte als Zeilen, Shops als Spalten, Farbe nur mit Bedeutung.
    Grün = Wunschpreis erreicht, Gelb = bester Preis (noch darüber), Bernstein = Problem, Blau = Wunschpreis-Linie. */
+/* Schriften liegen bei der Anwendung selbst (assets/fonts, SIL Open Font License) –
+   keine Anfrage an Google, funktioniert auch ohne Internet. */
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("/static/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url("/static/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans Condensed"; font-style: normal; font-weight: 500; font-display: swap; src: url("/static/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans Condensed"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2"); }
 :root {
   --bg: #eef0f3;
   --surface: #ffffff;
@@ -202,7 +209,7 @@ table.stores th { position: sticky; top: 0; background: var(--surface); }
 table.stores td.name { white-space: normal; }
 table.stores .num { text-align: right; font-variant-numeric: tabular-nums; }
 table.stores tr.deal td { background: var(--deal-bg); }
-table.stores tr.deal td.total { color: var(--deal); font-weight: 700; }
+table.stores tr.deal td.total { color: var(--deal); font-weight: 600; }
 table.stores tr.nomatch { opacity: .55; }
 table.stores tr.stale td { font-style: italic; }
 table.stores a { color: inherit; }

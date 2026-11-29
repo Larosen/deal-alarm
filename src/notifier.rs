@@ -9,6 +9,8 @@ pub struct Message<'a> {
     pub message: &'a str,
     pub click: Option<&'a str>,
     pub tags: &'a [&'a str],
+    /// Zweiter Knopf „Deal-Alarm öffnen“ (Adresse der Oberfläche), nur wenn eingerichtet
+    pub app_link: Option<String>,
 }
 
 /// Sendet eine Nachricht und liefert die Nachrichten-ID, die der ntfy-Server vergeben hat.
@@ -26,9 +28,19 @@ pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_
         "priority": if settings.ntfy_priority > 0 { settings.ntfy_priority } else { 4 },
         "tags": msg.tags,
     });
+    let mut actions = Vec::new();
     if let Some(click) = msg.click.filter(|c| !c.is_empty()) {
         payload["click"] = json!(click);
-        payload["actions"] = json!([{"action": "view", "label": "Zum Angebot", "url": click}]);
+        actions.push(json!({"action": "view", "label": "Zum Angebot", "url": click}));
+    }
+    if let Some(app) = msg.app_link.as_deref().filter(|a| !a.is_empty()) {
+        if payload.get("click").is_none() {
+            payload["click"] = json!(app);
+        }
+        actions.push(json!({"action": "view", "label": "Deal-Alarm öffnen", "url": app}));
+    }
+    if !actions.is_empty() {
+        payload["actions"] = json!(actions);
     }
     // JSON-Publishing an die Server-Root erlaubt Umlaute in Titel und Text
     let mut request = client.post(server).json(&payload).timeout(Duration::from_secs(20));
@@ -80,7 +92,7 @@ mod tests {
     }
 
     fn msg() -> Message<'static> {
-        Message { title: "t", message: "m", click: Some("https://x"), tags: &["a"] }
+        Message { title: "t", message: "m", click: Some("https://x"), tags: &["a"], app_link: None }
     }
 
     #[tokio::test]
@@ -102,6 +114,23 @@ mod tests {
 
         let denied = serve(Router::new().route("/", post(|| async { (axum::http::StatusCode::FORBIDDEN, "no") }))).await;
         assert!(send(&client, &settings(denied), msg()).await.unwrap_err().contains("HTTP 403"));
+
+        // Zweiter Knopf zur Oberfläche
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+        let store = seen.clone();
+        let echo = serve(Router::new().route("/", post(move |Json(v): Json<Value>| {
+            let store = store.clone();
+            async move {
+                *store.lock().unwrap() = v.clone();
+                Json(json!({"id": "a1", "topic": v["topic"]}))
+            }
+        }))).await;
+        let with_app = Message { app_link: Some("https://deals.example/#geraet=w1".into()), ..msg() };
+        send(&client, &settings(echo), with_app).await.unwrap();
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent["click"], "https://x");
+        assert_eq!(sent["actions"][0]["label"], "Zum Angebot");
+        assert_eq!(sent["actions"][1]["url"], "https://deals.example/#geraet=w1");
 
         let no_topic = Settings { ntfy_topic: " ".into(), ..Default::default() };
         assert!(send(&client, &no_topic, msg()).await.is_err());

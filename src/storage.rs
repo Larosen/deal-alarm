@@ -20,6 +20,8 @@ pub struct Settings {
     pub ntfy_topic: String,
     pub ntfy_token: String,
     pub ntfy_priority: i64,
+    /// Adresse, unter der die Oberfläche erreichbar ist (für „Deal-Alarm öffnen“ im Alarm); leer = kein Knopf
+    pub public_url: String,
     pub interval_minutes: i64,
     pub jitter_minutes: i64,
     pub plz: String,
@@ -59,6 +61,7 @@ impl Default for Settings {
             ntfy_topic: String::new(),
             ntfy_token: String::new(),
             ntfy_priority: 4,
+            public_url: String::new(),
             interval_minutes: 120,
             jitter_minutes: 10,
             plz: String::new(),
