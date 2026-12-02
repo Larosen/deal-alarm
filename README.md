@@ -11,9 +11,11 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 
 ## Funktionen
 
-- **Preistabelle:** Geräte als Zeilen, Shops als Spalten. Grün = Wunschpreis erreicht, Gelb = bester Preis (noch
-  darüber), Bernstein = Problem. Ein Klick auf ein Gerät zeigt eine Preisskala (alle Shops und der Wunschpreis auf
-  einer Achse), die Details je Shop und die Aktionen. Auf dem Handy zeigt die Übersicht Gerät und besten Preis.
+- **Schnäppchenliste:** Geräte als Karten, gruppiert nach Dringlichkeit: „Jetzt zuschlagen“ (Wunschpreis erreicht),
+  „Knapp dran“ (höchstens 5 % darüber), „Noch zu teuer“, „Noch ohne Preis“, „Pausiert“. Jede Karte zeigt den besten
+  Preis mit Shop und Händler, den Abstand zum Wunschpreis als Leiste, das 3-Monats-Tief (idealo) und einen Link zum
+  Angebot. Shop-Probleme stehen nur als Zahl auf der Karte; beim Aufklappen kommen Preisskala, alle Shops (günstigster
+  zuerst) und die Aktionen.
 - **Gerätedialog:** oben Artikel, Name, EAN und Wunschpreis; darunter jeder Shop als eine Zeile mit Haken und
   Kurzstatus (sucht über EAN, Name oder eigenen Link, geänderte Optionen, zuletzt gefundener Preis). Aufklappen
   zeigt Link und Optionen des Shops.
@@ -28,7 +30,8 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   Umkreis** (Einstellungen, zusammen mit der PLZ) zählen Filialen in diesem Umkreis, die das Gerät vorrätig haben,
   ohne Versand; in der Filialtabelle stehen sie mit „Abholung, ohne Versand“. Euronics, MediaMarkt und Saturn nennen
   keine Versandkosten, dort zählt der Artikelpreis.
-- **Wunschpreis per Regler:** als Rabatt auf den aktuell besten Preis, mit Anzeige in Prozent und Euro
+- **Wunschpreis per Preisschiene:** Rabatt auf den aktuell besten Preis, mit Zonen, wie realistisch der Preis ist
+  (aus dem idealo-Tiefstpreis oder per Faustregel), und Schnellwahl −5/−10/−15/−20 % bzw. Tiefstpreis
 - **Alle Filialpreise:** sortierbar nach Preis, Entfernung oder Prüfzeit, mit Umkreis-Filter (25 bis 200 km) und
   Suche nach Filiale oder Ort. Die günstigste aktuelle Filiale ist markiert, darüber steht die günstigste im Umkreis
   von 50 km mit dem Aufpreis zur günstigsten insgesamt. Entfernungen gibt es, wenn eine PLZ eingetragen ist.

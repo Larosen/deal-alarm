@@ -3,8 +3,8 @@ const { test, expect } = require("@playwright/test");
 
 test("Bearbeiten: Regler stellt den Wunschpreis als Rabatt ein", async ({ page }) => {
   await page.goto("/");
-  await page.locator("tr.item", { hasText: "LG OLED65G68LW" }).click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await page.locator(".card-head", { hasText: "LG OLED65G68LW" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   const dialog = page.locator("#watch-dialog");
   await expect(dialog).toBeVisible();
   const price = dialog.locator("input[name=target_price]");
@@ -18,7 +18,7 @@ test("Bearbeiten: Regler stellt den Wunschpreis als Rabatt ein", async ({ page }
   await expect(dialog.locator("#target-discount")).toContainText("176,50 €");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" }).locator("td.wish")).toHaveText("1.500,50");
+  await expect(page.locator(".card-head", { hasText: "LG OLED65G68LW" }).locator(".c-wish-price")).toHaveText("1.500,50 €");
 });
 
 test("Anlegen: ohne Preis ist der Regler gesperrt, ungültiger Preis wird erklärt", async ({ page }) => {
@@ -35,7 +35,7 @@ test("Anlegen: ohne Preis ist der Regler gesperrt, ungültiger Preis wird erklä
   await dialog.locator("input[name=target_price]").fill("99,90");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator("tr.item", { hasText: "E2E Testgerät XY1234" })).toBeVisible();
+  await expect(page.locator(".card-head", { hasText: "E2E Testgerät XY1234" })).toBeVisible();
 });
 
 test("Einstellungen lehnen ein zu kurzes Intervall ab", async ({ page }) => {
@@ -69,8 +69,8 @@ test("Einstellungen: Adresse der Oberfläche wird gespeichert", async ({ page })
 
 test("Gerätedialog: Shops als kompakte Zeilen mit Kurzstatus", async ({ page }) => {
   await page.goto("/");
-  await page.locator("tr.item", { hasText: "GQ65S95HFTXZG" }).click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   const dialog = page.locator("#watch-dialog");
   const euronics = dialog.locator('details.src[data-source="euronics"]');
   await expect(euronics).not.toHaveAttribute("open", "");
@@ -108,9 +108,9 @@ test("Einstellungen: Home Assistant als zweiter Benachrichtigungsweg, Token blei
 
 test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft", async ({ page }) => {
   await page.goto("/");
-  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
   await row.click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   const dialog = page.locator("#watch-dialog");
   await expect(dialog.locator("#family-fields")).toBeHidden();
   await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).check();
@@ -124,13 +124,13 @@ test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft",
   await dialog.locator("#family").fill("oled65g6");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
-  await expect(row.locator(".dev-sub").first()).toHaveText("alle Varianten OLED65G6");
+  await expect(row.locator(".c-family")).toHaveText(" alle Varianten OLED65G6");
   // Ausschalten entfernt die Reihe wieder
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   await expect(dialog.getByLabel(/Alle Varianten derselben Modellreihe/)).toBeChecked();
   await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).uncheck();
   await dialog.getByRole("button", { name: "Speichern" }).click();
-  await expect(row.locator(".dev-sub").first()).toContainText("EAN");
+  await expect(row.locator(".c-family")).toHaveCount(0);
 });
 
 test("Testnachricht zeigt das Ergebnis je Benachrichtigungsweg", async ({ page }) => {
@@ -151,21 +151,22 @@ test("Testnachricht zeigt das Ergebnis je Benachrichtigungsweg", async ({ page }
 
 test("Quelle ganz aus: idealo verschwindet aus Tabelle und zählt nicht mehr", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(1);
+  const lg = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
+  await expect(lg.locator(".c-cover")).toContainText("von 7 Shops");
   await page.getByRole("button", { name: "Einstellungen" }).click();
   const dialog = page.locator("#settings-dialog");
   await dialog.locator('#source-toggles [data-source-toggle="idealo"]').uncheck();
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(0);
+  await expect(lg.locator(".c-cover")).toContainText("von 6 Shops");
   // im Gerätedialog als „ganz aus“ gekennzeichnet
-  await page.locator("tr.item", { hasText: "LG OLED65G68LW" }).click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
+  await page.locator(".card-head", { hasText: "LG OLED65G68LW" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   await expect(page.locator('details.src[data-source="idealo"] .src-status')).toHaveText("in den Einstellungen ganz aus");
   await page.locator("#watch-dialog").getByRole("button", { name: "Abbrechen" }).click();
   // wieder einschalten
   await page.getByRole("button", { name: "Einstellungen" }).click();
   await dialog.locator('#source-toggles [data-source-toggle="idealo"]').check();
   await dialog.getByRole("button", { name: "Speichern" }).click();
-  await expect(page.locator("#board-head th", { hasText: "idealo" })).toHaveCount(1);
+  await expect(lg.locator(".c-cover")).toContainText("von 7 Shops");
 });

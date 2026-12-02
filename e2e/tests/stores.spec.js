@@ -5,8 +5,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.locator("tr.item", { hasText: "GQ65S95HFTXZG" }).click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Alle Filialpreise (6 von 6)" }).click();
+  await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Alle Filialpreise (6 von 6)" }).click();
 });
 
 const names = (dialog) => dialog.locator("#stores-body td.name a, #stores-body td.name").evaluateAll(
@@ -42,7 +42,7 @@ test("sortiert nach Entfernung, filtert Umkreis und Suche und merkt sich die Aus
   await expect(dialog.locator("#stores-body")).toHaveText("Keine Angebote für diese Auswahl");
   // Sortierung bleibt beim nächsten Öffnen erhalten
   await dialog.getByRole("button", { name: "Schließen" }).click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Alle Filialpreise (6 von 6)" }).click();
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Alle Filialpreise (6 von 6)" }).click();
   await expect(dialog.getByLabel("Sortieren")).toHaveValue("distance");
   await expect(dialog.getByLabel("Suchen")).toHaveValue("");
 });
