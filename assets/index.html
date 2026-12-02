@@ -65,8 +65,20 @@
         </div>
       </div>
       <div class="target-slider" id="target-slider">
-        <label for="target-range">Rabatt auf den aktuell besten Preis</label>
-        <input type="range" id="target-range" min="0" max="60" step="0.5" value="10">
+        <div class="ts-head">
+          <label for="target-range">Wunschpreis einstellen</label>
+          <span class="ts-readout" id="ts-readout" aria-hidden="true"></span>
+        </div>
+        <!-- Preisschiene: rechts der beste Preis heute, nach links wird es günstiger.
+             Die Zonen zeigen, wie realistisch der Wunschpreis ist (Tiefstpreis aus dem idealo-Verlauf oder Faustregel). -->
+        <div class="ts-rail" id="ts-rail">
+          <div class="ts-zones" id="ts-zones" aria-hidden="true"></div>
+          <div class="ts-track" aria-hidden="true"><div class="ts-fill" id="ts-fill"></div></div>
+          <div class="ts-marks" id="ts-marks" aria-hidden="true"></div>
+          <input type="range" id="target-range" min="0" max="40" step="0.5" value="10" dir="rtl">
+        </div>
+        <div class="ts-ends" aria-hidden="true"><span id="ts-end-low"></span><span id="ts-end-ref"></span></div>
+        <div class="ts-chips" id="ts-chips" role="group" aria-label="Schnellwahl Rabatt"></div>
         <output id="target-discount" for="target-range target_price"></output>
       </div>
     </fieldset>

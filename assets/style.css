@@ -24,6 +24,10 @@
   --warn-bg: #fcefd9;
   --wish: #1f5fd1;
   --danger: #b42318;
+  --zone-seen: #9fd8b8;
+  --zone-promo: #f2d677;
+  --zone-never: #c9a27a;
+  --shadow: rgba(23, 33, 43, .18);
   --radius: 6px;
   --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-cond: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
@@ -47,6 +51,10 @@
     --warn-bg: #3a2b14;
     --wish: #7aa7ff;
     --danger: #ff8a7a;
+    --zone-seen: #2f7a55;
+    --zone-promo: #8a7424;
+    --zone-never: #7a5a3a;
+    --shadow: rgba(0, 0, 0, .5);
     color-scheme: dark;
   }
 }
@@ -69,6 +77,7 @@ a { color: inherit; }
 .status { color: var(--muted); font-size: 14px; flex: 1 1 260px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--deal); margin-right: 7px; vertical-align: 1px; animation: pulse 1.2s infinite alternate; }
 @keyframes pulse { to { opacity: .25; } }
+.status .st + .st { margin-left: 14px; padding-left: 14px; border-left: 1px solid var(--border); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 main { padding: 18px 28px 40px; max-width: 1600px; margin: 0 auto; }
@@ -117,6 +126,17 @@ tr.open .chev { transform: rotate(90deg); color: var(--text); }
 .board td.cell.none .main, .board td.cell.wait .main { color: var(--faint); }
 .board td.cell.run .main { color: var(--text); }
 .board td.cell.run .sub::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--deal); margin-right: 5px; vertical-align: 1px; animation: pulse 1.2s infinite alternate; }
+/* Günstig und teuer: der beste Preis groß mit kleinen Cent, darunter ein Balken für den Abstand zum Wunsch.
+   Teurere Shops nennen den Aufschlag und werden mit dem Aufschlag blasser – das Auge landet beim günstigsten. */
+.board .price .eur { font: 600 18px/1.1 var(--font-cond); }
+.board .price .ct { font: 500 12px var(--font-cond); color: var(--muted); }
+.board td.best.hit .price .ct { color: var(--deal); }
+.board .gap { display: block; width: 72px; height: 3px; margin: 5px 0 3px auto; border-radius: 2px; background: var(--border); overflow: hidden; }
+.board .gap i { display: block; height: 100%; margin-left: auto; border-radius: 2px; background: var(--warn); }
+.board td.best.hit .gap i { background: var(--deal); }
+.board td.cell.near .sub { color: var(--text); }
+.board td.cell.mid .main { color: var(--muted); }
+.board td.cell.dear .main, .board td.cell.dear .sub { color: var(--faint); }
 .board tr.item:hover td.cell.hit { background: var(--deal-bg); }
 .board tr.item:hover td.cell.top { background: var(--best-bg); }
 
@@ -134,6 +154,13 @@ tr.open .chev { transform: rotate(90deg); color: var(--text); }
 .scale .dot.l2 span { top: 37px; }
 .scale .dot.l3 span { top: auto; bottom: 37px; }
 .scale .dot.hit span { color: var(--deal); font-weight: 600; }
+.scale .dot.cheapest { border-width: 3px; }
+.scale .dot.cheapest span { color: var(--text); font-weight: 600; }
+.scale .dot.dear { border-color: var(--faint); }
+.scale .dot.dear span { color: var(--faint); }
+.scale .alarmzone { position: absolute; left: 0; top: 34px; height: 44px; background: var(--deal-bg); border-radius: 4px 0 0 4px; }
+.scale .lowline { position: absolute; top: 40px; height: 32px; width: 0; border-left: 2px dashed var(--wish); }
+.scale .lowline span { position: absolute; top: -20px; left: 6px; font-size: 12px; color: var(--wish); white-space: nowrap; }
 
 .shoplist { list-style: none; margin: 12px 0 0; padding: 0; max-width: 1000px; }
 .shoplist li { display: grid; grid-template-columns: 110px 100px 1fr; gap: 2px 14px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
@@ -241,11 +268,62 @@ fieldset.article { border-color: var(--text); }
 .plz-hint { display: block; margin-top: 2px; }
 input:disabled { opacity: .5; }
 
-.target-slider { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 4px 0 8px; }
-.target-slider label { font-size: .85em; color: var(--muted); }
-.target-slider input[type=range] { width: 100%; accent-color: var(--accent, currentColor); }
-.target-slider input[type=range]:disabled { opacity: .4; }
-.target-slider output { font-size: .9em; font-variant-numeric: tabular-nums; }
+/* Wunschpreis-Regler: eine Preisschiene statt eines nackten Prozent-Reglers.
+   Rechts steht der beste Preis von heute, nach links wird es günstiger. Unter der Schiene liegen Zonen,
+   die sagen, wie realistisch der Preis ist; die Füllung zeigt den Rabatt vom Griff bis „heute“. */
+.target-slider { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; padding: 12px 14px 10px; border-radius: var(--radius); background: var(--bg); }
+.target-slider.off .ts-rail, .target-slider.off .ts-ends, .target-slider.off .ts-chips, .target-slider.off .ts-readout { display: none; }
+.ts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ts-head label { flex: 0 1 auto; font-size: 14px; color: var(--muted); }
+.ts-readout { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.ts-readout .eur { font: 600 28px/1 var(--font-cond); letter-spacing: -.01em; }
+.ts-readout .ct { font: 500 15px/1 var(--font-cond); color: var(--muted); margin-left: 1px; }
+.ts-note { font-size: 13px; color: var(--muted); }
+.target-slider[data-zone="seen"] .ts-readout .eur { color: var(--deal); }
+.target-slider[data-zone="never"] .ts-note { color: var(--warn); }
+.target-slider[data-zone="now"] .ts-note { color: var(--danger); }
+
+.ts-rail { position: relative; height: 56px; margin: 4px 0 0; }
+/* Zonen, Spur und Marken laufen von Griffmitte zu Griffmitte (Griff 28px breit) */
+.ts-zones, .ts-track, .ts-marks { position: absolute; left: 14px; right: 14px; }
+.ts-zones { top: 30px; height: 6px; }
+.ts-marks { top: 0; height: 0; }
+.ts-zone { position: absolute; top: 0; bottom: 0; }
+.ts-zone::after { content: attr(data-label); position: absolute; top: 9px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ts-zone.seen { background: var(--zone-seen); }
+.ts-zone.promo { background: var(--zone-promo); }
+.ts-zone.never { background: repeating-linear-gradient(135deg, var(--zone-never) 0 4px, transparent 4px 8px); }
+.ts-zone:first-child { border-radius: 0 3px 3px 0; }
+.ts-zone:last-child { border-radius: 3px 0 0 3px; }
+/* Schiene: Grundlinie und Füllung vom Griff bis „heute“ */
+.ts-track { top: 18px; height: 4px; border-radius: 2px; background: var(--border); }
+.ts-fill { position: absolute; right: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--text); }
+.target-slider[data-zone="seen"] .ts-fill { background: var(--deal); }
+.ts-mark { position: absolute; top: 10px; width: 2px; height: 26px; margin-left: -1px; background: var(--wish); }
+.ts-mark span { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 600; color: var(--wish); white-space: nowrap; }
+.ts-rail:has(.ts-mark) { margin-top: 18px; }
+
+.target-slider input[type=range] {
+  position: absolute; inset: 0 0 auto; height: 40px; width: 100%; margin: 0; padding: 0;
+  background: transparent; -webkit-appearance: none; appearance: none; border: 0; cursor: pointer; touch-action: pan-y;
+}
+.target-slider input[type=range]::-webkit-slider-runnable-track { height: 40px; background: transparent; }
+.target-slider input[type=range]::-moz-range-track { height: 40px; background: transparent; }
+.target-slider input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 28px; height: 28px; margin-top: 6px; border-radius: 50%;
+  background: var(--surface); border: 3px solid var(--text); box-shadow: 0 1px 3px var(--shadow);
+}
+.target-slider input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 3px solid var(--text); box-shadow: 0 1px 3px var(--shadow); }
+.target-slider[data-zone="seen"] input[type=range]::-webkit-slider-thumb { border-color: var(--deal); }
+.target-slider[data-zone="seen"] input[type=range]::-moz-range-thumb { border-color: var(--deal); }
+.target-slider input[type=range]:focus-visible { outline: none; }
+.target-slider input[type=range]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--wish); outline-offset: 2px; }
+.target-slider input[type=range]:focus-visible::-moz-range-thumb { outline: 2px solid var(--wish); outline-offset: 2px; }
+.ts-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); margin-top: 2px; }
+.ts-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chip { font: 500 13px var(--font); padding: 5px 11px; border-radius: 99px; background: var(--surface); }
+.target-slider output { font-size: 13px; color: var(--muted); }
+
 .tag.tag-best { background: var(--best-bg); color: var(--text); }
 #stores-count:empty { display: none; }
 @media (max-width: 760px) {
@@ -300,8 +378,21 @@ details.more[open] { display: flex; flex-direction: column; gap: 8px; }
 /* iPhone/iPad: Safari zoomt in Eingabefelder unter 16px hinein – danach ist der Dialog seitlich verschoben
    und „Speichern“ verdeckt. Darum auf Touch-Geräten mindestens 16px; Dialoge nie breiter als der Bildschirm. */
 @media (pointer: coarse) {
-  input, select, textarea { font-size: 16px; }
+  /* Safari zoomt ab unter 16px; mit 19px bleibt Luft, auch wenn die Systemschrift kleiner gestellt ist */
+  input, select, textarea { font-size: 19px; padding: 10px 12px; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  /* Fingergroße Ziele (44px nach Apple-Richtlinie) */
+  button, .chip { min-height: 44px; font-size: 16px; }
+  .link-btn { min-height: 0; font-size: 15px; padding: 6px 0; }
+  label { font-size: 15px; }
+  .hint, .small, .ts-note, .target-slider output { font-size: 14px; }
+  .target-slider input[type=range]::-webkit-slider-thumb { width: 34px; height: 34px; margin-top: 3px; }
+  details.src > summary { min-height: 48px; }
 }
+/* Doppeltippen zoomt nicht ins Formular, Pinch-Zoom bleibt erlaubt; iOS skaliert Text im Querformat nicht hoch */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, input, select, textarea, summary, .board tr.item { touch-action: manipulation; }
+html, body { overflow-x: clip; }
 dialog { max-width: calc(100vw - 16px); overflow-x: hidden; }
 dialog form > *, .dialog-body > * { min-width: 0; }
 .locate a, .results li, #article-status { overflow-wrap: anywhere; }

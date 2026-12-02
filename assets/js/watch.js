@@ -156,7 +156,7 @@ export function openWatchDialog(w) {
   $("#family-on").checked = !!(w && w.family);
   updateFamilyUi();
   fillSourceFields(w);
-  setReference(bestResultPrice(w));
+  setReference(bestResultPrice(w), historyLow(w));
   updatePlzHints();
   $("#watch-dialog-title").textContent = w ? "Gerät bearbeiten" : "Gerät hinzufügen";
   $("#watch-error").textContent = "";
@@ -208,9 +208,90 @@ export function bestResultPrice(w) {
   return best;
 }
 
-export function setReference(ref) {
+// Tiefstpreis der letzten 3 Monate steht im idealo-Detailtext („… · Tiefstpreis 3 Monate 1.699,00 €“)
+export function historyLow(w) {
+  const r = w && w.results && w.results.idealo;
+  const m = r && /Tiefstpreis 3 Monate ([\d.]+,\d{2})/.exec(r.detail || "");
+  return m ? parsePrice(m[1]) : null;
+}
+let lowPrice = null;
+
+export function setReference(ref, low = null) {
   referencePrice = ref && ref.price > 0 ? ref : null;
+  lowPrice = low > 0 ? low : null;
+  drawRail();
   updateTargetUi("price");
+}
+
+// ---------- Preisschiene ----------
+const RANGE_MAX = 40; // Prozent Rabatt am linken Ende (mehr kommt bei Neuware praktisch nicht vor)
+const railX = (pct) => `${100 - (pct / RANGE_MAX) * 100}%`; // 0 % = rechts, 60 % = links
+const euroShort = (v) => v.toLocaleString("de-DE", { maximumFractionDigits: v >= 100 ? 0 : 2 }) + " €";
+
+// Zonen: was ein Wunschpreis bedeutet. Mit Verlauf: bis zum Tiefstpreis „schon gesehen“, darunter „noch nie so günstig“.
+// Ohne Verlauf eine Faustregel für Elektronik: bis 8 % üblich, bis 18 % bei Aktionen, darüber selten.
+function zonesFor(ref) {
+  if (lowPrice && lowPrice < ref) {
+    const lowPct = Math.min(RANGE_MAX, (1 - lowPrice / ref) * 100);
+    return [
+      { from: 0, to: lowPct, cls: "seen", label: "schon gesehen" },
+      { from: lowPct, to: RANGE_MAX, cls: "never", label: "nie so günstig" },
+    ];
+  }
+  return [
+    { from: 0, to: 8, cls: "seen", label: "üblich" },
+    { from: 8, to: 18, cls: "promo", label: "mit Aktion" },
+    { from: 18, to: RANGE_MAX, cls: "never", label: "selten" },
+  ];
+}
+
+function drawRail() {
+  const zonesEl = $("#ts-zones"), marks = $("#ts-marks"), chips = $("#ts-chips");
+  zonesEl.replaceChildren(); marks.replaceChildren(); chips.replaceChildren();
+  $("#ts-end-low").textContent = ""; $("#ts-end-ref").textContent = "";
+  $("#target-slider").classList.toggle("off", !referencePrice);
+  if (!referencePrice) return;
+  const ref = referencePrice.price;
+  for (const z of zonesFor(ref)) {
+    const el = document.createElement("span");
+    el.className = `ts-zone ${z.cls}`;
+    el.style.left = railX(z.to);
+    el.style.right = `${(z.from / RANGE_MAX) * 100}%`;
+    // zu schmale Zonen ohne Beschriftung, sonst überlappen sich die Wörter
+    if ((z.to - z.from) / RANGE_MAX >= 0.16) el.dataset.label = z.label;
+    zonesEl.append(el);
+  }
+  if (lowPrice && lowPrice < ref) {
+    const pct = (1 - lowPrice / ref) * 100;
+    if (pct <= RANGE_MAX) {
+      const m = Object.assign(document.createElement("span"), { className: "ts-mark low" });
+      m.style.left = railX(pct);
+      m.append(Object.assign(document.createElement("span"), { textContent: `Tief ${euroShort(lowPrice)}` }));
+      marks.append(m);
+    }
+  }
+  $("#ts-end-low").textContent = euroShort(ref * (1 - RANGE_MAX / 100));
+  $("#ts-end-ref").textContent = `heute ${euroShort(ref)}`;
+  const picks = [5, 10, 15, 20].map((p) => ({ pct: p, text: `−${p} %` }));
+  if (lowPrice && lowPrice < ref) picks.push({ pct: (1 - lowPrice / ref) * 100, text: "Tiefstpreis", price: lowPrice });
+  for (const p of picks) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: p.text });
+    b.addEventListener("click", () => {
+      const field = watchForm.elements.target_price;
+      field.value = (p.price ?? roundTarget(ref * (1 - p.pct / 100))).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      updateTargetUi("price");
+    });
+    chips.append(b);
+  }
+}
+
+// Großer Preis mit kleinen Cent: „1.341“ „,00 €“
+export function priceParts(v) {
+  const [eur, ct] = v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).split(",");
+  const frag = document.createDocumentFragment();
+  frag.append(Object.assign(document.createElement("span"), { className: "eur", textContent: eur }));
+  frag.append(Object.assign(document.createElement("span"), { className: "ct", textContent: `,${ct} €` }));
+  return frag;
 }
 
 // source = "slider": Regler bewegt -> Preis setzen; "price": Preis getippt -> Regler nachziehen
@@ -227,9 +308,26 @@ export function updateTargetUi(source) {
     field.value = roundTarget(ref * (1 - range.value / 100)).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   const target = parsePrice(field.value);
-  if (!(target > 0)) { out.textContent = `Bester Preis zurzeit ${euro(ref)} (${referencePrice.shop})`; return; }
+  const readout = $("#ts-readout"), slider = $("#target-slider");
+  if (!(target > 0)) {
+    out.textContent = `Bester Preis zurzeit ${euro(ref)} (${referencePrice.shop})`;
+    readout.replaceChildren(); slider.dataset.zone = "";
+    $("#ts-fill").style.left = "100%";
+    return;
+  }
   const diff = ref - target, pct = diff / ref * 100;
-  if (source !== "slider") range.value = Math.min(60, Math.max(0, pct));
+  if (source !== "slider") range.value = Math.min(RANGE_MAX, Math.max(0, pct));
+  // Füllung vom Griff bis „heute“ und Zone unter dem Griff einfärben
+  $("#ts-fill").style.left = railX(Math.min(RANGE_MAX, Math.max(0, pct)));
+  const zone = diff > 0 ? zonesFor(ref).find((z) => pct >= z.from && pct <= z.to) : null;
+  slider.dataset.zone = zone ? zone.cls : "now";
+  const big = Object.assign(document.createElement("span"), { className: "ts-price" });
+  big.append(priceParts(target));
+  readout.replaceChildren(big);
+  const note = Object.assign(document.createElement("span"), { className: "ts-note" });
+  note.textContent = diff > 0 ? `−${pct.toLocaleString("de-DE", { maximumFractionDigits: 0 })} %, ${zone ? zone.label : ""}` : "sofort erreicht";
+  readout.append(note);
+  range.setAttribute("aria-valuetext", `${euro(target)}, ${note.textContent}`);
   out.textContent = diff > 0
     ? `${pct.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % bzw. ${euro(diff)} unter dem besten Preis (${euro(ref)}, ${referencePrice.shop})`
     : `Liegt nicht unter dem besten Preis (${euro(ref)}, ${referencePrice.shop}) – der Alarm käme sofort.`;
@@ -240,7 +338,7 @@ watchForm.elements.target_price.addEventListener("input", () => updateTargetUi("
 export function applyArticle(article) {
   const f = watchForm.elements;
   if (article.title) f.name.value = article.title;
-  if (article.price > 0) setReference({ price: article.price, shop: "expert" });
+  if (article.price > 0) setReference({ price: article.price, shop: "expert" }, lowPrice);
   f.ean.value = article.ean || "";
   const status = [];
   for (const src of SOURCES) {

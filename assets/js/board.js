@@ -2,7 +2,7 @@
 import { $, api, euro, when } from "./core.js";
 import { SHOP_LABELS, SOURCES, load, state } from "./main.js";
 import { OFFER_SHOPS, openStores } from "./stores.js";
-import { openWatchDialog } from "./watch.js";
+import { historyLow, openWatchDialog, priceParts } from "./watch.js";
 
 export function render() {
   const sch = state.scheduler;
@@ -19,10 +19,10 @@ export function render() {
       text += a.current ? `${short} ${p.planned ? `${p.done}/${p.planned}` : "startet"}` : "wartet";
       if (a.queue.length) text += ` (+${a.queue.length})`;
       return text;
-    }).join(" · "));
+    }).map((t) => Object.assign(document.createElement("span"), { className: "st", textContent: t })));
   } else {
-    const next = state.settings.scheduler_enabled ? `nächste: ${when(sch.next_run)}` : "Automatik aus";
-    status.textContent = `Letzte Prüfung: ${when(sch.last_end)} · ${next}`;
+    const next = state.settings.scheduler_enabled ? `nächste ${when(sch.next_run)}` : "Automatik aus";
+    status.replaceChildren(...[`Zuletzt geprüft ${when(sch.last_end)}`, next].map((t) => Object.assign(document.createElement("span"), { className: "st", textContent: t })));
   }
 
   status.title = status.textContent;
@@ -173,7 +173,16 @@ export function renderRow(w, columns) {
   bestTd.className = "num best";
   if (best) {
     const diff = best.price - w.target_price;
-    bestTd.append(Object.assign(document.createElement("span"), { className: "main", textContent: fmtNum(best.price) }));
+    const main = Object.assign(document.createElement("span"), { className: "main price" });
+    main.append(priceParts(best.price));
+    bestTd.append(main);
+    // Abstand zum Wunschpreis als Balken: voll = 25 % oder mehr darüber, grün = erreicht
+    const gap = Object.assign(document.createElement("span"), { className: "gap" });
+    gap.setAttribute("aria-hidden", "true");
+    const bar = document.createElement("i");
+    bar.style.width = diff <= 0 ? "100%" : `${Math.max(4, Math.min(100, diff / w.target_price * 400))}%`;
+    gap.append(bar);
+    bestTd.append(gap);
     const sub = document.createElement("span");
     sub.className = "sub";
     sub.textContent = diff <= 0
@@ -190,10 +199,18 @@ export function renderRow(w, columns) {
     const c = cellState(w, shop);
     const td = document.createElement("td");
     td.className = `num cell ${c.cls}`;
-    if (w.enabled && best && c.price != null && c.price === best.price && c.cls !== "hit") td.classList.add("top");
+    const isTop = w.enabled && best && c.price != null && c.price === best.price && c.cls !== "hit";
+    if (isTop) td.classList.add("top");
+    // Teurere Shops: Aufschlag zum besten Preis statt Händlername, je teurer desto blasser
+    let sub = c.sub;
+    if (best && c.price != null && c.price > best.price && c.cls !== "hit" && c.cls !== "run") {
+      const markup = (c.price - best.price) / best.price;
+      sub = `+${pct(markup * 100)} %`;
+      td.classList.add(markup <= 0.03 ? "near" : markup > 0.1 ? "dear" : "mid");
+    }
     if (c.cls !== "off") {
       td.append(Object.assign(document.createElement("span"), { className: "main", textContent: c.main }));
-      if (c.sub) td.append(Object.assign(document.createElement("span"), { className: "sub", textContent: c.sub }));
+      if (sub) td.append(Object.assign(document.createElement("span"), { className: "sub", textContent: sub }));
       const r = (w.results || {})[shop];
       td.title = r ? (r.error || r.detail || "") : "";
       if (c.queued) {
@@ -230,7 +247,8 @@ export function renderScale(w, columns) {
     if (r && !r.error && r.available && r.price != null) points.push({ shop, price: r.price, hit: !!r.is_deal });
   }
   if (!points.length) return null;
-  const values = [...points.map((p) => p.price), w.target_price];
+  const low = historyLow(w);
+  const values = [...points.map((p) => p.price), w.target_price, ...(low ? [low] : [])];
   let lo = Math.min(...values), hi = Math.max(...values);
   const pad = Math.max((hi - lo) * 0.08, hi * 0.02);
   lo -= pad; hi += pad;
@@ -249,7 +267,17 @@ export function renderScale(w, columns) {
   const wishEl = Object.assign(document.createElement("div"), { className: "wishline" });
   wishEl.style.left = `${x(w.target_price)}%`;
   wishEl.append(Object.assign(document.createElement("span"), { textContent: `Wunsch ${euro(w.target_price)}` }));
-  wrap.append(axis, wishEl);
+  // Alarm-Zone: alles links vom Wunschpreis löst den Alarm aus
+  const zone = Object.assign(document.createElement("div"), { className: "alarmzone" });
+  zone.style.width = `${x(w.target_price)}%`;
+  wrap.append(zone, axis, wishEl);
+  if (low) {
+    const lowEl = Object.assign(document.createElement("div"), { className: "lowline", title: "Tiefstpreis der letzten 3 Monate (idealo)" });
+    lowEl.style.left = `${x(low)}%`;
+    lowEl.append(Object.assign(document.createElement("span"), { textContent: `3-Monats-Tief ${fmtNum(low)}` }));
+    wrap.append(lowEl);
+  }
+  const cheapest = groups.length ? groups[0].price : 0;
   // Beschriftungen ohne Überlappung: der Reihe nach auf die erste freie Ebene (unten, oben, weiter unten, weiter oben).
   // Breite grob geschätzt (Skala ca. 1000 px breit, 6,6 px je Zeichen).
   const levels = [[], [], [], []];
@@ -262,7 +290,8 @@ export function renderScale(w, columns) {
     if (level < 0) level = 0;
     levels[level].push(span);
     const dot = document.createElement("div");
-    dot.className = `dot${g.hit ? " hit" : ""} l${level}`;
+    const dear = !g.hit && cheapest && (g.price - cheapest) / cheapest > 0.1;
+    dot.className = `dot${g.hit ? " hit" : ""}${g.price === cheapest && !g.hit ? " cheapest" : ""}${dear ? " dear" : ""} l${level}`;
     dot.style.left = `${px}%`;
     dot.append(Object.assign(document.createElement("span"), { textContent: text }));
     wrap.append(dot);
