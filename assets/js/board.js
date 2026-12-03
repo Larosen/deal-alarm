@@ -11,7 +11,7 @@ export function render() {
   const busy = Object.values(state.activity || {}).filter((a) => a.current || a.queue.length);
   if (busy.length) {
     status.replaceChildren(Object.assign(document.createElement("span"), { className: "dot" }));
-    status.append(busy.map((a) => {
+    status.append(...busy.map((a) => {
       const p = a.progress || {};
       let text = `${a.label}: `;
       const name = names[a.current] || "…";
