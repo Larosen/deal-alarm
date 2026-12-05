@@ -42,6 +42,7 @@ test("Einstellungen lehnen ein zu kurzes Intervall ab", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Einstellungen" }).click();
   const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "Prüfen" }).click();
   await dialog.locator("input[name=interval_minutes]").fill("5");
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog.locator("#settings-error")).toContainText("mindestens 15 Minuten");
@@ -155,6 +156,10 @@ test("Quelle ganz aus: idealo verschwindet aus Tabelle und zählt nicht mehr", a
   await expect(lg.locator(".c-cover")).toContainText("von 7 Shops");
   await page.getByRole("button", { name: "Einstellungen" }).click();
   const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "Quellen" }).click();
+  // Zustand je Quelle steht neben dem Schalter
+  await expect(dialog.locator(".source-row", { hasText: "expert" }).locator(".source-health")).toContainText("funktioniert");
+  await expect(dialog.locator(".source-row", { hasText: "idealo" }).locator(".source-error")).toContainText("HTTP 403");
   await dialog.locator('#source-toggles [data-source-toggle="idealo"]').uncheck();
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
@@ -175,6 +180,7 @@ test("Einstellungen: Schnellprüfung und Zusatzprüfung nahe am Wunschpreis", as
   await page.goto("/");
   await page.getByRole("button", { name: "Einstellungen" }).click();
   const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "Prüfen" }).click();
   await expect(dialog.locator("input[name=full_scan_hours]")).toHaveValue("12");
   await expect(dialog.locator("input[name=near_interval_minutes]")).toHaveValue("60");
   await dialog.locator("input[name=near_interval_minutes]").fill("5");

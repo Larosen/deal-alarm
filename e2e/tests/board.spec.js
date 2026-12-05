@@ -106,3 +106,18 @@ test("Mit Modellreihe: alte Varianten-Rückfrage wird als automatisch erklärt",
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(detail.getByRole("button", { name: "Als MediaMarkt-Produkt übernehmen" })).toBeVisible();
 });
+
+test("Seit dem letzten Besuch: günstiger gewordene Geräte werden hervorgehoben", async ({ page }) => {
+  // vor dem Laden setzen (beim Neuladen merkt sich die Seite sonst den aktuellen Stand)
+  await page.addInitScript(() => localStorage.setItem("deal-alarm.seen", JSON.stringify({ a2: { price: 1729, at: 0 }, a4: { price: 1677, at: 0 } })));
+  await page.reload();
+  const s95 = page.locator(".card", { hasText: "GQ65S95HFTXZG" });
+  await expect(s95.locator(".gap-since")).toHaveText("↓ 50 € seit deinem letzten Besuch");
+  await expect(page.locator(".card", { hasText: "LG OLED65G68LW" }).locator(".gap-since")).toHaveCount(0);
+  await expect(page.locator("#since")).toHaveText("1 Gerät ist seit deinem letzten Besuch günstiger geworden.");
+  // Beim Verlassen wird der aktuelle Stand gemerkt
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const seen = await page.evaluate(() => JSON.parse(localStorage.getItem("deal-alarm.seen")));
+  expect(seen.a2.price).toBe(1679);
+});

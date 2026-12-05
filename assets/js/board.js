@@ -114,6 +114,28 @@ export function bestOf(w, shops) {
 // erst was den Wunschpreis erreicht hat, dann was knapp dran ist, dann der Rest. Shop-Probleme stehen erst im Detail.
 export const NEAR = 0.05; // bis 5 % über Wunsch = „knapp dran“
 
+// ---------- Seit dem letzten Besuch ----------
+// Beim Öffnen wird der zuletzt gesehene beste Preis je Gerät gelesen (Stand beim Verlassen der Seite);
+// Karten zeigen, was sich seitdem geändert hat. Beim Verlassen wird der aktuelle Stand gemerkt.
+const SEEN_KEY = "deal-alarm.seen";
+let seenBefore = {};
+try { seenBefore = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); } catch { /* ohne Speicher */ }
+let seenNow = {};
+export function rememberSeen() {
+  if (!Object.keys(seenNow).length) return;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ ...seenBefore, ...seenNow })); } catch { /* egal */ }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") rememberSeen(); });
+window.addEventListener("pagehide", rememberSeen);
+
+/** Änderung des besten Preises seit dem letzten Besuch in Euro (negativ = günstiger), sonst null. */
+export function sinceLastVisit(w, best) {
+  const before = seenBefore[w.id];
+  if (!best || !before || before.price == null) return null;
+  const diff = Math.round((best.price - before.price) * 100) / 100;
+  return Math.abs(diff) >= 1 ? diff : null;
+}
+
 export function statusOf(w, best) {
   if (!w.enabled) return "paused";
   if (!best) return "none";
@@ -142,9 +164,13 @@ export function renderBoard() {
   const n = state.watches.length;
   const board = $("#board");
   const byGroup = Object.fromEntries(GROUPS.map((g) => [g.id, []]));
+  let cheaper = 0;
   for (const w of state.watches) {
     const best = bestOf(w, columns);
     const st = statusOf(w, best);
+    if (best) seenNow[w.id] = { price: best.price, at: Date.now() };
+    const since = w.enabled ? sinceLastVisit(w, best) : null;
+    if (since != null && since < 0) cheaper++;
     const acts = Object.entries(state.activity || {}).filter(([, a]) => a.current === w.id || a.queue.includes(w.id))
       .map(([shop, a]) => [shop, a.current === w.id ? a.progress : null, a.queue.indexOf(w.id)]);
     const key = JSON.stringify([w, acts, colKey, expanded.has(w.id)]);
@@ -181,6 +207,9 @@ export function renderBoard() {
   if (sections.length !== board.children.length || sections.some((s, i) => board.children[i] !== s)) board.replaceChildren(...sections);
   $("#empty").classList.toggle("hidden", n > 0);
   $("#board-foot").classList.toggle("hidden", n === 0);
+  const since = $("#since");
+  since.classList.toggle("hidden", cheaper === 0);
+  since.textContent = cheaper === 1 ? "1 Gerät ist seit deinem letzten Besuch günstiger geworden." : `${cheaper} Geräte sind seit deinem letzten Besuch günstiger geworden.`;
 }
 
 // Wo das beste Angebot herkommt, lesbar: „expert, THEINER Vilshofen“
@@ -232,6 +261,10 @@ export function renderCard(w, columns, best, st, acts) {
     gapBox.append(bar, el("p", "gap-text", diff <= 0
       ? `${fmtNum(-diff)} € unter Wunsch`
       : `noch ${fmtNum(Math.round(diff))} € (${pct(over * 100)} %) darüber`));
+    const since = sinceLastVisit(w, best);
+    if (since != null) {
+      gapBox.append(el("p", `gap-since ${since < 0 ? "down" : "up"}`, `${since < 0 ? "↓" : "↑"} ${fmtNum(Math.abs(since))} € seit deinem letzten Besuch`));
+    }
     if (low) gapBox.append(el("p", `gap-low${best.price <= low ? " record" : ""}`, best.price <= low ? "so günstig wie seit 3 Monaten nicht" : `3-Monats-Tief ${euro(low)}`));
   }
 
