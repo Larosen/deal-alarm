@@ -387,28 +387,32 @@ impl Engine {
             .into_iter()
             .filter(|w| watch_id.map_or(w.enabled, |id| w.id == id))
             .collect();
-        sort_by_gap(&mut watches);
-        self.enqueue_all(&watches, watch_id.is_some(), "Prüfung eingereiht")
+        sort_by_gap(&mut watches, &self.storage.get_settings());
+        self.enqueue_all(&watches, watch_id.is_some(), true, "Prüfung eingereiht")
     }
 
     /// Zusatzprüfung: nur Geräte, deren bester Preis höchstens `percent` Prozent über dem Wunschpreis liegt
     /// (oder darunter). Mit der Schnellprüfung kostet das nur wenige Anfragen je Gerät.
     pub fn run_near(&self, percent: f64) -> bool {
+        let settings = self.storage.get_settings();
         let mut watches: Vec<Watch> = self
             .storage
             .list_watches()
             .into_iter()
-            .filter(|w| w.enabled && wish_gap(w).is_some_and(|g| g <= percent / 100.0))
+            .filter(|w| w.enabled && wish_gap(w, &settings).is_some_and(|g| g <= percent / 100.0))
             .collect();
-        sort_by_gap(&mut watches);
-        self.enqueue_all(&watches, false, "Zusatzprüfung nahe am Wunschpreis")
+        sort_by_gap(&mut watches, &settings);
+        self.enqueue_all(&watches, false, false, "Zusatzprüfung nahe am Wunschpreis")
     }
 
-    fn enqueue_all(&self, watches: &[Watch], front: bool, what: &str) -> bool {
+    /// `full`: eine vollständige Prüfung (zählt als „letzter Lauf“); Zusatzprüfungen ändern den Zeitstempel nicht.
+    fn enqueue_all(&self, watches: &[Watch], front: bool, full: bool, what: &str) -> bool {
         if watches.is_empty() {
             return false;
         }
-        self.storage.update_scheduler(|s| s.last_start = Some(now_iso()));
+        if full {
+            self.storage.update_scheduler(|s| s.last_start = Some(now_iso()));
+        }
         let settings = self.storage.get_settings();
         // Quellen unter „ganz aus“ werden gar nicht erst eingereiht (keine Warteschlange, keine Protokollzeilen)
         for source in self.sources.iter().filter(|s| settings.source_on(s.id())) {
@@ -444,25 +448,29 @@ impl Engine {
     }
 }
 
-/// Startet die Prüfung zyklisch (Standard: alle 120 Minuten ± Zufallsanteil).
 /// Abstand des besten aktuellen Preises zum Wunschpreis als Anteil (0.05 = 5 % darüber, negativ = darunter).
+/// Zählt nur Shops, die eingeschaltet sind (insgesamt und beim Gerät), und Preise, die noch gelten.
 /// `None` ohne Wunschpreis oder ohne bekannten Preis.
-pub fn wish_gap(watch: &Watch) -> Option<f64> {
+pub fn wish_gap(watch: &Watch, settings: &Settings) -> Option<f64> {
     if watch.target_price <= 0.0 {
         return None;
     }
+    let max_age = settings.price_max_age_hours.max(1) as f64;
     let best = watch
         .results
-        .values()
+        .iter()
+        .filter(|(shop, _)| settings.source_on(shop) && watch.source(shop).enabled)
+        .map(|(_, r)| r)
         .filter(|r| r.error.is_none() && r.available)
+        .filter(|r| r.checked_at.is_empty() || crate::util::age_hours(&r.checked_at) <= max_age)
         .filter_map(|r| r.price)
         .min_by(|a, b| a.total_cmp(b))?;
     Some(best / watch.target_price - 1.0)
 }
 
 /// Nächste am Wunschpreis zuerst; Geräte ohne bekannten Preis am Ende (Reihenfolge sonst unverändert).
-fn sort_by_gap(watches: &mut [Watch]) {
-    watches.sort_by(|a, b| match (wish_gap(a), wish_gap(b)) {
+fn sort_by_gap(watches: &mut [Watch], settings: &Settings) {
+    watches.sort_by(|a, b| match (wish_gap(a, settings), wish_gap(b, settings)) {
         (Some(x), Some(y)) => x.total_cmp(&y),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -470,6 +478,8 @@ fn sort_by_gap(watches: &mut [Watch]) {
     });
 }
 
+/// Startet die Prüfung zyklisch (Standard: alle 120 Minuten ± Zufallsanteil) und prüft Geräte nahe am
+/// Wunschpreis zusätzlich öfter.
 pub struct Scheduler {
     wake: Notify,
 }
@@ -515,6 +525,7 @@ impl Scheduler {
             let mut last_run: Option<f64> = None;
             let mut deadline = epoch() + 30.0; // kurz nach dem Start einmal prüfen
             let mut near = Self::near_deadline(&storage, epoch());
+            let mut near_minutes = storage.get_settings().near_interval_minutes;
             loop {
                 let now = epoch();
                 let next = near.map_or(deadline, |n| n.min(deadline));
@@ -525,7 +536,13 @@ impl Scheduler {
                             if let Some(last) = last_run {
                                 deadline = Self::set_deadline(&storage, last);
                             }
-                            near = Self::near_deadline(&storage, epoch());
+                            // Zusatztakt nur neu planen, wenn er sich geändert hat – sonst würde jedes
+                            // Speichern der Einstellungen ihn nach hinten schieben
+                            let minutes = storage.get_settings().near_interval_minutes;
+                            if minutes != near_minutes || near.is_none() {
+                                near_minutes = minutes;
+                                near = Self::near_deadline(&storage, epoch());
+                            }
                         }
                     }
                     continue;
@@ -577,10 +594,19 @@ mod tests {
         let mut deal = Watch { id: "deal".into(), ..watch(1000.0) };
         deal.results.insert("a".into(), priced(Some(950.0)));
         let unknown = Watch { id: "unknown".into(), ..watch(1000.0) };
-        assert!((wish_gap(&near).unwrap() - 0.04).abs() < 1e-9);
-        assert!(wish_gap(&unknown).is_none());
+        let settings = Settings::default();
+        for w in [&mut near, &mut far, &mut deal] {
+            for shop in ["a", "b"] {
+                w.sources.insert(shop.into(), SourceConfig { enabled: true, ..Default::default() });
+            }
+        }
+        assert!((wish_gap(&near, &settings).unwrap() - 0.04).abs() < 1e-9);
+        assert!(wish_gap(&unknown, &settings).is_none());
+        // Shop insgesamt aus: zählt nicht mehr
+        let off = Settings { disabled_sources: vec!["a".into()], ..Settings::default() };
+        assert!(wish_gap(&deal, &off).is_none());
         let mut list = vec![unknown, far, near, deal];
-        sort_by_gap(&mut list);
+        sort_by_gap(&mut list, &settings);
         assert_eq!(list.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["deal", "near", "far", "unknown"]);
     }
 
