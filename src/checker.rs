@@ -368,13 +368,32 @@ impl Engine {
     }
 
     /// Reiht alle aktiven Geräte (oder ein bestimmtes, dann vorne) bei jeder Quelle ein.
+    /// Geräte nahe am Wunschpreis kommen zuerst dran.
     pub fn run_all(&self, watch_id: Option<&str>) -> bool {
-        let watches: Vec<Watch> = self
+        let mut watches: Vec<Watch> = self
             .storage
             .list_watches()
             .into_iter()
             .filter(|w| watch_id.map_or(w.enabled, |id| w.id == id))
             .collect();
+        sort_by_gap(&mut watches);
+        self.enqueue_all(&watches, watch_id.is_some(), "Prüfung eingereiht")
+    }
+
+    /// Zusatzprüfung: nur Geräte, deren bester Preis höchstens `percent` Prozent über dem Wunschpreis liegt
+    /// (oder darunter). Mit der Schnellprüfung kostet das nur wenige Anfragen je Gerät.
+    pub fn run_near(&self, percent: f64) -> bool {
+        let mut watches: Vec<Watch> = self
+            .storage
+            .list_watches()
+            .into_iter()
+            .filter(|w| w.enabled && wish_gap(w).is_some_and(|g| g <= percent / 100.0))
+            .collect();
+        sort_by_gap(&mut watches);
+        self.enqueue_all(&watches, false, "Zusatzprüfung nahe am Wunschpreis")
+    }
+
+    fn enqueue_all(&self, watches: &[Watch], front: bool, what: &str) -> bool {
         if watches.is_empty() {
             return false;
         }
@@ -382,12 +401,14 @@ impl Engine {
         let settings = self.storage.get_settings();
         // Quellen unter „ganz aus“ werden gar nicht erst eingereiht (keine Warteschlange, keine Protokollzeilen)
         for source in self.sources.iter().filter(|s| settings.source_on(s.id())) {
-            for watch in &watches {
-                self.workers[source.id()].enqueue(&watch.id, watch_id.is_some());
+            // vorne einreihen in umgekehrter Reihenfolge, damit die Sortierung erhalten bleibt
+            let ordered: Vec<&Watch> = if front { watches.iter().rev().collect() } else { watches.iter().collect() };
+            for watch in ordered {
+                self.workers[source.id()].enqueue(&watch.id, front);
             }
         }
         crate::info!(
-            "Prüfung eingereiht: {}",
+            "{what}: {}",
             watches.iter().map(|w| if w.name.is_empty() { w.id.as_str() } else { w.name.as_str() }).collect::<Vec<_>>().join(", ")
         );
         true
@@ -413,6 +434,31 @@ impl Engine {
 }
 
 /// Startet die Prüfung zyklisch (Standard: alle 120 Minuten ± Zufallsanteil).
+/// Abstand des besten aktuellen Preises zum Wunschpreis als Anteil (0.05 = 5 % darüber, negativ = darunter).
+/// `None` ohne Wunschpreis oder ohne bekannten Preis.
+pub fn wish_gap(watch: &Watch) -> Option<f64> {
+    if watch.target_price <= 0.0 {
+        return None;
+    }
+    let best = watch
+        .results
+        .values()
+        .filter(|r| r.error.is_none() && r.available)
+        .filter_map(|r| r.price)
+        .min_by(|a, b| a.total_cmp(b))?;
+    Some(best / watch.target_price - 1.0)
+}
+
+/// Nächste am Wunschpreis zuerst; Geräte ohne bekannten Preis am Ende (Reihenfolge sonst unverändert).
+fn sort_by_gap(watches: &mut [Watch]) {
+    watches.sort_by(|a, b| match (wish_gap(a), wish_gap(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+}
+
 pub struct Scheduler {
     wake: Notify,
 }
@@ -445,30 +491,50 @@ impl Scheduler {
         deadline
     }
 
+    /// Nächster Termin der Zusatzprüfung (Geräte nahe am Wunschpreis), `None` = aus.
+    fn near_deadline(storage: &Storage, base: f64) -> Option<f64> {
+        let settings = storage.get_settings();
+        (settings.near_interval_minutes > 0).then(|| base + (settings.near_interval_minutes.max(15) as f64) * 60.0)
+    }
+
     pub fn start(self: &Arc<Self>, engine: Arc<Engine>, storage: Arc<Storage>) {
         let this = self.clone();
         tokio::spawn(async move {
             let epoch = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
             let mut last_run: Option<f64> = None;
             let mut deadline = epoch() + 30.0; // kurz nach dem Start einmal prüfen
+            let mut near = Self::near_deadline(&storage, epoch());
             loop {
-                let remaining = deadline - epoch();
-                if remaining > 0.0 {
+                let now = epoch();
+                let next = near.map_or(deadline, |n| n.min(deadline));
+                if next > now {
                     tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs_f64(remaining)) => {}
+                        _ = tokio::time::sleep(Duration::from_secs_f64(next - now)) => {}
                         _ = this.wake.notified() => {
                             if let Some(last) = last_run {
                                 deadline = Self::set_deadline(&storage, last);
                             }
+                            near = Self::near_deadline(&storage, epoch());
                         }
                     }
                     continue;
                 }
-                last_run = Some(epoch());
-                if storage.get_settings().scheduler_enabled {
-                    engine.run_all(None);
+                let settings = storage.get_settings();
+                if deadline <= now {
+                    last_run = Some(now);
+                    if settings.scheduler_enabled {
+                        engine.run_all(None);
+                    }
+                    deadline = Self::set_deadline(&storage, now);
+                    // die volle Prüfung deckt die nahen Geräte mit ab
+                    near = Self::near_deadline(&storage, now);
+                } else {
+                    // Zusatzprüfung nur, wenn gerade nichts läuft – sonst wären die Geräte ohnehin dran
+                    if settings.scheduler_enabled && !engine.is_running() {
+                        engine.run_near(settings.near_wish_percent.max(0) as f64);
+                    }
+                    near = Self::near_deadline(&storage, now);
                 }
-                deadline = Self::set_deadline(&storage, last_run.unwrap());
             }
         });
     }
@@ -488,6 +554,23 @@ mod tests {
 
     fn priced(price: Option<f64>) -> ShopResult {
         ShopResult { price, available: price.is_some(), ..Default::default() }
+    }
+
+    #[test]
+    fn wish_gap_and_order_put_closest_devices_first() {
+        let mut near = Watch { id: "near".into(), ..watch(1000.0) };
+        near.results.insert("a".into(), priced(Some(1040.0)));
+        near.results.insert("b".into(), ShopResult { error: Some("x".into()), ..priced(Some(900.0)) }); // Fehler zählt nicht
+        let mut far = Watch { id: "far".into(), ..watch(1000.0) };
+        far.results.insert("a".into(), priced(Some(1400.0)));
+        let mut deal = Watch { id: "deal".into(), ..watch(1000.0) };
+        deal.results.insert("a".into(), priced(Some(950.0)));
+        let unknown = Watch { id: "unknown".into(), ..watch(1000.0) };
+        assert!((wish_gap(&near).unwrap() - 0.04).abs() < 1e-9);
+        assert!(wish_gap(&unknown).is_none());
+        let mut list = vec![unknown, far, near, deal];
+        sort_by_gap(&mut list);
+        assert_eq!(list.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["deal", "near", "far", "unknown"]);
     }
 
     #[test]
@@ -660,6 +743,37 @@ mod tests {
         assert!(storage.get_scheduler().last_end.is_some());
         // Unbekanntes oder pausiertes Gerät wird nicht eingereiht
         assert!(!engine.run_all(Some("gibt-es-nicht")));
+    }
+
+    #[tokio::test]
+    async fn near_run_queues_only_devices_close_to_wish_price_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Arc::new(Storage::open(dir.path()).unwrap());
+        let add = |name: &str, price: Option<f64>| {
+            let mut w = Watch { name: name.into(), target_price: 1000.0, ..Default::default() };
+            w.sources.insert("fake".into(), SourceConfig { enabled: true, query: "x".into(), ..Default::default() });
+            let w = storage.add_watch(w);
+            if let Some(p) = price {
+                storage.update_watch(&w.id, |w| {
+                    w.results.insert("fake".into(), priced(Some(p)));
+                });
+            }
+            w
+        };
+        let far = add("weit weg", Some(1300.0));
+        let close = add("knapp drüber", Some(1080.0));
+        let deal = add("schon drunter", Some(990.0));
+        let unknown = add("noch kein Preis", None);
+        // ohne laufende Worker bleibt die Warteschlange sichtbar
+        let engine = Engine::with_sources(storage.clone(), vec![Arc::new(Fake { id: "fake", delay_ms: 0, price: Some(1.0) })]);
+        assert!(engine.run_near(10.0));
+        assert_eq!(engine.status()["fake"]["queue"], json!([deal.id, close.id]));
+        // volle Prüfung: alle, nächste am Wunschpreis zuerst, ohne Preis zuletzt
+        assert!(engine.run_all(None));
+        assert_eq!(engine.status()["fake"]["queue"], json!([deal.id, close.id, far.id, unknown.id]));
+        // niemand nahe dran: nichts einreihen
+        let empty = Arc::new(Storage::open(tempfile::tempdir().unwrap().path()).unwrap());
+        assert!(!Engine::with_sources(empty, vec![]).run_near(10.0));
     }
 
     #[tokio::test]

@@ -468,6 +468,12 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if settings.interval_minutes < 15 {
         return Err(ApiError::bad("Intervall muss mindestens 15 Minuten betragen"));
     }
+    if settings.near_interval_minutes != 0 && settings.near_interval_minutes < 15 {
+        return Err(ApiError::bad("Die Zusatzprüfung nahe am Wunschpreis braucht mindestens 15 Minuten Abstand (0 = aus)"));
+    }
+    if settings.full_scan_hours < 0 || settings.near_wish_percent < 0 {
+        return Err(ApiError::bad("Schnellprüfung und „nahe am Wunschpreis“ dürfen nicht negativ sein"));
+    }
     let mut settings = settings;
     settings.public_url = settings.public_url.trim().trim_end_matches('/').to_string();
     let url = settings.public_url.to_lowercase();
@@ -854,6 +860,12 @@ mod tests {
         assert_eq!(h.storage.get_settings().plz, "20095");
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 5})), None).await;
         assert_eq!((status.as_u16(), err["error"].as_str().unwrap()), (400, "Intervall muss mindestens 15 Minuten betragen"));
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"near_interval_minutes": 5})), None).await;
+        assert_eq!(status, 400);
+        call(&h.app, "PUT", "/api/settings", Some(json!({"near_interval_minutes": 0, "full_scan_hours": 6})), None).await;
+        let saved = h.storage.get_settings();
+        assert_eq!((saved.near_interval_minutes, saved.full_scan_hours), (0, 6));
+        assert!((saved.refresh_hours() - 6.0).abs() < 1e-9);
         let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": "deals.example.org"})), None).await;
         assert_eq!(status, 400, "{err}");
         call(&h.app, "PUT", "/api/settings", Some(json!({"public_url": " https://deals.example.org/ "})), None).await;

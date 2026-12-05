@@ -82,6 +82,8 @@ pub struct Stats {
     pub offers: usize,
     pub total: usize,
     pub known: usize,
+    /// Filialen mit Preis, die diesmal nicht abgefragt wurden (Schnellprüfung): letzter Preis gilt weiter
+    pub reused: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

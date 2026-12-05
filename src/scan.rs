@@ -9,7 +9,12 @@
 //! 3. danach die am längsten nicht geprüften.
 //!
 //! So wandert der Scan über mehrere Zyklen durch alle Filialen, während die interessanten
-//! jedes Mal aktuell sind. Bricht ein Scan wegen Drosselung ab, bleibt alles bisher
+//! jedes Mal aktuell sind.
+//!
+//! **Schnellprüfung** ([`ScanPolicy::refresh_hours`]): Die meisten Filialen haben denselben Preis.
+//! Geprüft werden darum jedes Mal nur die günstigsten Filialen ([`HOT_COUNT`] bzw. alle bis
+//! [`HOT_MARGIN`] über dem günstigsten Preis), nie geprüfte und der Onlineshop. Die übrigen behalten
+//! ihren letzten Preis, bis er älter als `refresh_hours` ist – dann kommen sie wieder dran. Bricht ein Scan wegen Drosselung ab, bleibt alles bisher
 //! Gesammelte erhalten und der nächste Zyklus macht weiter.
 
 use crate::activity::ScanReporter;
@@ -49,17 +54,69 @@ impl From<reqwest::Error> for FetchError {
     }
 }
 
+/// Wie oft welche Filialen abgefragt werden.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScanPolicy {
+    /// Höchstens so viele Filialen je Lauf (`None` = alle fälligen)
+    pub budget: Option<usize>,
+    /// Filialen ohne Angebot erst nach so vielen Stunden wieder abfragen (0 = immer)
+    pub skip_no_offer_hours: f64,
+    /// Schnellprüfung: Filialen mit unauffälligem Preis erst nach so vielen Stunden wieder abfragen (0 = immer alle)
+    pub refresh_hours: f64,
+}
+
+/// Schnellprüfung: so viele der günstigsten Filialen werden immer geprüft …
+pub const HOT_COUNT: usize = 15;
+/// … und zusätzlich alle, die höchstens so viel (Anteil) über dem günstigsten Preis liegen.
+pub const HOT_MARGIN: f64 = 0.03;
+
 /// Reihenfolge der zu prüfenden Filialen für diesen Zyklus (Indizes in `stores`).
 pub fn plan<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<usize>) -> Vec<usize> {
-    plan_with(stores, state, budget, 0.0)
+    plan_policy(stores, state, ScanPolicy { budget, ..Default::default() })
 }
 
 /// Wie [`plan`]; Filialen, die das Produkt bei der letzten Prüfung nicht hatten, werden erst nach
 /// `skip_no_offer_hours` Stunden wieder abgefragt (0 = immer). Bei Euronics führt gut die Hälfte der
 /// Märkte ein Gerät gar nicht – das spart dort die meisten Anfragen.
 pub fn plan_with<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<usize>, skip_no_offer_hours: f64) -> Vec<usize> {
+    plan_policy(stores, state, ScanPolicy { budget, skip_no_offer_hours, refresh_hours: 0.0 })
+}
+
+/// Filialen, deren letzter Preis zu den günstigsten gehört (werden bei der Schnellprüfung immer geprüft).
+fn hot_stores(state: &StoreState) -> HashSet<String> {
+    let mut known: Vec<(&String, f64)> = state.stores.iter().filter_map(|(id, e)| e.offer.as_ref().map(|o| (id, o.total_price))).collect();
+    known.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let Some(min) = known.first().map(|k| k.1) else { return HashSet::new() };
+    known
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, price))| *i < HOT_COUNT || *price <= min * (1.0 + HOT_MARGIN))
+        .map(|(_, (id, _))| (*id).clone())
+        .collect()
+}
+
+/// Schnellprüfung: dazuschreiben, wie viele Filialen diesmal neu abgefragt und wie viele Preise übernommen wurden.
+pub fn quick_note(detail: String, stats: &Stats) -> String {
+    if stats.reused == 0 {
+        return detail;
+    }
+    format!("{detail} · Schnellprüfung: {} neu abgefragt, {} Preise übernommen", stats.checked, stats.reused)
+}
+
+/// Reihenfolge mit allen Regeln aus [`ScanPolicy`].
+pub fn plan_policy<S: Scannable>(stores: &[S], state: &StoreState, policy: ScanPolicy) -> Vec<usize> {
+    let ScanPolicy { budget, skip_no_offer_hours, refresh_hours } = policy;
+    let hot = if refresh_hours > 0.0 { hot_stores(state) } else { HashSet::new() };
     let skip = |store: &S, entry: &StoreEntry| {
-        skip_no_offer_hours > 0.0 && entry.offer.is_none() && !store.always_check() && age_hours(&entry.checked) < skip_no_offer_hours
+        if store.always_check() {
+            return false;
+        }
+        let age = age_hours(&entry.checked);
+        match &entry.offer {
+            None => skip_no_offer_hours > 0.0 && age < skip_no_offer_hours,
+            // Schnellprüfung: unauffälliger Preis, noch nicht alt genug
+            Some(_) => refresh_hours > 0.0 && !hot.contains(store.id()) && age < refresh_hours,
+        }
     };
     let candidates: Vec<usize> = (0..stores.len())
         .filter(|i| state.stores.get(stores[*i].id()).is_none_or(|e| !skip(&stores[*i], e)))
@@ -118,18 +175,16 @@ where
     F: Fn(S) -> Fut,
     Fut: Future<Output = Result<Option<Offer>, FetchError>>,
 {
-    run_with(stores, state, fetch, budget, workers, 0.0, reporter, accept).await
+    run_with(stores, state, fetch, ScanPolicy { budget, ..Default::default() }, workers, reporter, accept).await
 }
 
-/// Wie [`run`], mit Pause für Filialen ohne Angebot (siehe [`plan_with`]).
-#[allow(clippy::too_many_arguments)]
+/// Wie [`run`], mit allen Regeln aus [`ScanPolicy`] (Pause ohne Angebot, Schnellprüfung).
 pub async fn run_with<S, F, Fut>(
     stores: &[S],
     mut state: StoreState,
     fetch: F,
-    budget: Option<usize>,
+    policy: ScanPolicy,
     workers: usize,
-    skip_no_offer_hours: f64,
     mut reporter: Option<&mut ScanReporter>,
     accept: impl Fn(&Offer) -> bool,
 ) -> (StoreState, Stats)
@@ -140,8 +195,11 @@ where
 {
     let ids: HashSet<&str> = stores.iter().map(|s| s.id()).collect();
     state.stores.retain(|id, _| ids.contains(id.as_str()));
-    let queue = plan_with(stores, &state, budget, skip_no_offer_hours);
-    let mut stats = Stats { planned: queue.len(), ..Default::default() };
+    let queue = plan_policy(stores, &state, policy);
+    // Filialen mit Preis, die diesmal nicht abgefragt werden (Schnellprüfung bzw. Budget)
+    let planned: HashSet<&str> = queue.iter().map(|i| stores[*i].id()).collect();
+    let reused = state.stores.iter().filter(|(id, e)| e.offer.is_some() && !planned.contains(id.as_str())).count();
+    let mut stats = Stats { planned: queue.len(), reused, ..Default::default() };
     let mut best: Option<Offer> = None;
 
     let tasks = queue.into_iter().map(|i| {
@@ -300,6 +358,35 @@ mod tests {
         // s3 nie geprüft
         assert_eq!(names(&stores, &plan_with(&stores, &state, None, 12.0)), ["s0", "s3", "s2"]);
         assert_eq!(names(&stores, &plan_with(&stores, &state, None, 0.0)).len(), 4, "0 = immer");
+    }
+
+    #[test]
+    fn quick_scan_checks_only_cheap_new_and_old_stores() {
+        let stores = shops(40);
+        let now = crate::util::now_iso();
+        let old = "2020-01-01T00:00:00+00:00";
+        let mut state = StoreState::default();
+        // s0..s29 mit Preis: s0 am günstigsten, s29 am teuersten, alle gerade geprüft
+        for i in 0..30 {
+            state.stores.insert(format!("s{i}"), entry(Some(1000.0 + i as f64 * 10.0), &now));
+        }
+        state.stores.insert("s30".into(), entry(Some(1500.0), old)); // teuer, aber lange nicht geprüft
+        state.stores.insert("s31".into(), entry(None, &now)); // gerade ohne Angebot
+        // s32..s39 nie geprüft
+        let policy = ScanPolicy { budget: None, skip_no_offer_hours: 12.0, refresh_hours: 12.0 };
+        let plan = names(&stores, &plan_policy(&stores, &state, policy));
+        // die 15 günstigsten und die lange nicht geprüfte teure Filiale (nach Preis), dann die nie geprüften
+        let expected: Vec<String> = (0..15).map(|i| format!("s{i}")).chain(["s30".to_string()]).chain((32..40).map(|i| format!("s{i}"))).collect();
+        assert_eq!(plan, expected);
+        // aus: wie bisher alle mit Preis
+        let all = plan_policy(&stores, &state, ScanPolicy { refresh_hours: 0.0, ..policy });
+        assert_eq!(all.len(), 39);
+        // Preise knapp über dem günstigsten (≤ 3 %) zählen auch zu den heißen Filialen
+        let mut close = StoreState::default();
+        for i in 0..20 {
+            close.stores.insert(format!("s{i}"), entry(Some(1000.0 + i as f64), &now));
+        }
+        assert_eq!(plan_policy(&shops(20), &close, policy).len(), 20);
     }
 
     #[tokio::test]

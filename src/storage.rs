@@ -62,12 +62,28 @@ pub struct Settings {
     pub pickup_km: i64,
     /// Quellen, die ganz aus sind (für alle Geräte), z. B. ["idealo"]
     pub disabled_sources: Vec<String>,
+    /// Schnellprüfung: Filialen mit unauffälligem Preis nur alle so viele Stunden abfragen (0 = immer alle)
+    pub full_scan_hours: i64,
+    /// Geräte nahe am Wunschpreis (höchstens so viel Prozent darüber) zusätzlich öfter prüfen …
+    pub near_wish_percent: i64,
+    /// … und zwar alle so viele Minuten (0 = aus)
+    pub near_interval_minutes: i64,
 }
 
 impl Settings {
     /// Ist die Quelle insgesamt eingeschaltet (nicht unter „ganz aus“)?
     pub fn source_on(&self, id: &str) -> bool {
         !self.disabled_sources.iter().any(|s| s == id)
+    }
+
+    /// Schnellprüfung in Stunden – immer kürzer als das Höchstalter der Preise, damit übernommene
+    /// Preise noch zählen. 0 = jedes Mal alle Filialen.
+    pub fn refresh_hours(&self) -> f64 {
+        if self.full_scan_hours <= 0 {
+            return 0.0;
+        }
+        let max_age = self.price_max_age_hours.max(1) as f64;
+        (self.full_scan_hours as f64).min(max_age * 0.9)
     }
 }
 
@@ -102,6 +118,9 @@ impl Default for Settings {
             price_max_age_hours: 24,
             pickup_km: 0,
             disabled_sources: Vec::new(),
+            full_scan_hours: 12,
+            near_wish_percent: 10,
+            near_interval_minutes: 60,
             no_offer_recheck_hours: 12,
         }
     }

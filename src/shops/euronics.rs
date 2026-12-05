@@ -977,7 +977,8 @@ impl Source for Euronics {
         };
         let budget = Some(settings.euronics_stores_per_cycle).filter(|b| *b > 0).map(|b| b as usize);
         let skip_hours = settings.no_offer_recheck_hours.max(0) as f64;
-        let (mut state, stats) = scan::run_with(&stores, state, fetch, budget, HOSTS.len(), skip_hours, Some(progress), |_| true).await;
+        let policy = scan::ScanPolicy { budget, skip_no_offer_hours: skip_hours, refresh_hours: settings.refresh_hours() };
+        let (mut state, stats) = scan::run_with(&stores, state, fetch, policy, HOSTS.len(), Some(progress), |_| true).await;
 
         let offers = scan::fresh_offers(&state, settings.price_max_age_hours.max(1) as f64);
         let best = offers.first();
@@ -986,6 +987,7 @@ impl Source for Euronics {
             Some(b) => format!("{}{}", b.store_name.clone().unwrap_or_default(), if offers.len() > 1 { format!(", {} Märkte mit Angebot", offers.len()) } else { String::new() }),
             None => "In keinem Markt verfügbar".into(),
         };
+        let detail = scan::quick_note(detail, &stats);
         if stats.checked == 0 && stats.planned > 0 && stats.aborted {
             return Err(CheckError::RateLimited(
                 "Euronics drosselt die Anfragen (HTTP 403/429) – Tempo in den Einstellungen senken (Standard 6 pro Minute)."
