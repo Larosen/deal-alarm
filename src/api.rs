@@ -41,6 +41,24 @@ const FONTS: &[(&str, &[u8])] = &[
     ("ibm-plex-sans-condensed-latin-600-normal.woff2", include_bytes!("../assets/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2")),
 ];
 
+/// App-Icons (Home-Bildschirm, Favicon) und Web-App-Manifest.
+const ICONS: &[(&str, &[u8])] = &[
+    ("apple-touch-icon.png", include_bytes!("../assets/icons/apple-touch-icon.png")),
+    ("icon-192.png", include_bytes!("../assets/icons/icon-192.png")),
+    ("icon-512.png", include_bytes!("../assets/icons/icon-512.png")),
+    ("icon-maskable-512.png", include_bytes!("../assets/icons/icon-maskable-512.png")),
+    ("favicon-32.png", include_bytes!("../assets/icons/favicon-32.png")),
+];
+const MANIFEST: &str = include_str!("../assets/manifest.webmanifest");
+const SERVICE_WORKER: &str = include_str!("../assets/sw.js");
+
+async fn icon_file(Path(name): Path<String>) -> Response {
+    match ICONS.iter().find(|(n, _)| *n == name) {
+        Some((_, bytes)) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], *bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn font_file(Path(name): Path<String>) -> Response {
     match FONTS.iter().find(|(n, _)| *n == name) {
         // Schriftdateien ändern sich nie unter demselben Namen: ein Jahr im Browser behalten
@@ -115,7 +133,9 @@ async fn client_ip(State(state): State<AppState>, mut request: Request, next: Ne
 
 async fn basic_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let Some((user, password)) = &state.auth else { return next.run(request).await };
-    if request.uri().path() == "/healthz" {
+    // Ohne Anmeldung: Gesundheitscheck sowie Icons und Manifest (iOS lädt sie ohne Zugangsdaten)
+    let path = request.uri().path();
+    if path == "/healthz" || path == "/manifest.webmanifest" || path == "/apple-touch-icon.png" || path == "/favicon.ico" || path.starts_with("/static/icons/") {
         return next.run(request).await;
     }
     let ip = request.extensions().get::<ClientIp>().map(|c| c.ip).unwrap_or_else(clientip::unspecified);
@@ -177,6 +197,12 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }))
         .route("/static/js/{name}", get(js_module))
         .route("/static/fonts/{name}", get(font_file))
+        .route("/static/icons/{name}", get(icon_file))
+        .route("/manifest.webmanifest", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
+        // Service Worker unter der Wurzel, damit er die ganze Oberfläche abdeckt; nie lange zwischenspeichern
+        .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], SERVICE_WORKER) }))
+        .route("/apple-touch-icon.png", get(|| async { icon_file(Path("apple-touch-icon.png".to_string())).await }))
+        .route("/favicon.ico", get(|| async { icon_file(Path("favicon-32.png".to_string())).await }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/api/state", get(get_state_cached))
         .route("/api/family", get(family_suggestion))
@@ -878,6 +904,11 @@ mod tests {
     async fn healthz_is_reachable_with_password_but_ui_is_not() {
         let h = harness(Some(("admin", "geheim")));
         assert_eq!(call(&h.app, "GET", "/healthz", None, None).await.0, 200);
+        // Icons und Manifest lädt iOS ohne Zugangsdaten
+        assert_eq!(call(&h.app, "GET", "/manifest.webmanifest", None, None).await.0, 200);
+        assert_eq!(call(&h.app, "GET", "/static/icons/icon-192.png", None, None).await.0, 200);
+        assert_eq!(call(&h.app, "GET", "/apple-touch-icon.png", None, None).await.0, 200);
+        assert_eq!(call(&h.app, "GET", "/sw.js", None, None).await.0, 401, "Service Worker nur mit Anmeldung");
         assert_eq!(call(&h.app, "GET", "/api/state", None, None).await.0, 401);
         let good = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("admin:geheim"));
         let bad = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("admin:falsch"));

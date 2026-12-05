@@ -203,6 +203,16 @@ IP vortäuschen.
 Wer den Deal-Alarm aus dem Internet erreichbar macht, sollte `UI_PASSWORD` setzen oder die
 Authentifizierung von Pangolin nutzen.
 
+## Als App aufs iPhone
+
+In Safari die Deal-Alarm-Adresse öffnen, dann **Teilen → „Zum Home-Bildschirm“**. Der Deal-Alarm läuft dann im
+Vollbild mit eigenem Icon, die Bedienleiste liegt unten in Daumenreichweite, und Dialoge öffnen sich als ganze Seite.
+Beim Zurückwechseln in die App lädt sie sofort neu.
+
+Läuft der Deal-Alarm über **HTTPS** (z. B. hinter Pangolin oder einem anderen Reverse-Proxy), merkt sich die App
+außerdem den letzten Stand: Ist der Server unterwegs nicht erreichbar, zeigt sie die zuletzt geladenen Preise mit dem
+Hinweis „Offline“. Über eine reine Heimnetz-Adresse (`http://192.168.…`) erlauben Browser das nicht.
+
 ## Benachrichtigungen einrichten
 
 Der Alarm geht an jeden eingerichteten Weg: ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald
