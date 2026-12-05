@@ -1,6 +1,7 @@
 // Deal-Alarm Oberfläche – Modul „settings“
 import { $, api, fillForm, readForm } from "./core.js";
 import { SOURCES, load, state } from "./main.js";
+import { shortError } from "./board.js";
 
 // ---------- Einstellungen ----------
 export const settingsDialog = $("#settings-dialog");
@@ -24,16 +25,79 @@ export async function showWhoami() {
   } catch (e) { out.textContent = e.message; }
 }
 
-// „Quelle ganz aus“: ein Schalter je Quelle; nicht angehakt = für alle Geräte aus
+// Zustand einer Quelle über alle Geräte: wann zuletzt erfolgreich, wie viele Geräte ok bzw. mit Problem
+export function sourceHealth(id) {
+  const results = state.watches.filter((w) => w.enabled && ((w.sources || {})[id] || {}).enabled).map((w) => (w.results || {})[id]).filter(Boolean);
+  // „nicht gefunden“ oder eine Händler-Variante ist kein Problem des Shops, sondern des Geräts
+  const kind = (r) => (!r.error ? "ok" : ["gesperrt", "Fehler"].includes(shortError(r.error)) ? "failed" : "missing");
+  const ok = results.filter((r) => kind(r) === "ok");
+  const failed = results.filter((r) => kind(r) === "failed");
+  const missing = results.filter((r) => kind(r) === "missing");
+  const last = ok.concat(missing).map((r) => r.checked_at).filter(Boolean).sort().pop();
+  return { total: results.length, ok: ok.length, failed: failed.length, missing: missing.length, last, error: failed.map((r) => r.error).pop() || "" };
+}
+
+function healthText(h) {
+  if (!h.total) return "noch nicht geprüft";
+  const parts = [h.failed ? `${h.failed} von ${h.total} Geräten mit Störung` : "funktioniert"];
+  if (h.missing) parts.push(`${h.missing}× nicht im Sortiment`);
+  if (h.last) parts.push(`zuletzt erreicht ${new Date(h.last).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}`);
+  return parts.join(" · ");
+}
+
+// „Quelle ganz aus“: ein Schalter je Quelle (nicht angehakt = für alle Geräte aus), daneben ihr Zustand
 function buildSourceToggles() {
   const off = new Set(state.settings.disabled_sources || []);
   $("#source-toggles").replaceChildren(...SOURCES.map((s) => {
+    const row = Object.assign(document.createElement("div"), { className: "source-row" });
     const label = Object.assign(document.createElement("label"), { className: "inline" });
     const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: !off.has(s.id) });
     box.dataset.sourceToggle = s.id;
     label.append(box, ` ${s.label}`);
-    return label;
+    const h = sourceHealth(s.id);
+    const info = Object.assign(document.createElement("span"), {
+      className: `source-health ${h.failed ? (h.ok + h.missing ? "some" : "bad") : h.total ? "good" : ""}`,
+      textContent: off.has(s.id) ? "ganz aus" : healthText(h),
+      title: h.error,
+    });
+    row.append(label, info);
+    if (h.failed && !off.has(s.id)) {
+      row.append(Object.assign(document.createElement("span"), { className: "source-error", textContent: h.error.length > 140 ? h.error.slice(0, 139) + "…" : h.error }));
+    }
+    return row;
   }));
+}
+
+// Reiter: die lange Einstellungsseite in Themen aufteilen (Fieldsets nach Überschrift)
+const TABS = [
+  { label: "Benachrichtigungen", legends: ["Benachrichtigungen"] },
+  { label: "Prüfen", legends: ["Zeitplan"] },
+  { label: "Quellen", legends: ["Quellen"] },
+  { label: "Tempo & Märkte", legends: ["Abfragetempo & Filialen", "Euronics- & media@home-Märkte"] },
+  { label: "Zugriff", legends: ["Zugriff"] },
+];
+let activeTab = 0;
+function buildTabs() {
+  if ($("#settings-tabs")) return;
+  const sets = [...settingsForm.querySelectorAll(":scope > fieldset")];
+  const nav = Object.assign(document.createElement("div"), { id: "settings-tabs", className: "tabs" });
+  nav.setAttribute("role", "tablist");
+  TABS.forEach((t, i) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: t.label });
+    b.setAttribute("role", "tab");
+    b.dataset.tab = String(i);
+    b.addEventListener("click", () => showTab(i));
+    nav.append(b);
+    for (const f of sets) if (t.legends.includes(f.querySelector("legend")?.textContent.trim())) f.dataset.tab = String(i);
+  });
+  // Unbekannte Abschnitte landen im letzten Reiter
+  for (const f of sets) if (f.dataset.tab == null) f.dataset.tab = String(TABS.length - 1);
+  settingsForm.querySelector("h2").after(nav);
+}
+function showTab(i) {
+  activeTab = i;
+  for (const b of document.querySelectorAll("#settings-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === String(i)));
+  for (const f of settingsForm.querySelectorAll(":scope > fieldset")) f.hidden = f.dataset.tab !== String(i);
 }
 export function readSettings() {
   const disabled = [...document.querySelectorAll("[data-source-toggle]")].filter((b) => !b.checked).map((b) => b.dataset.sourceToggle);
@@ -44,6 +108,8 @@ $("#btn-settings").addEventListener("click", () => openSettings());
 export function openSettings() {
   settingsForm.reset();
   fillForm(settingsForm, state.settings);
+  buildTabs();
+  showTab(activeTab);
   buildSourceToggles();
   $("#limiter-info").textContent = Object.entries(state.limiters || {})
     .map(([n, l]) => `${n}: aktuell ${l.rate_per_min}/min, ${l.requests} Anfragen, ${l.throttled}× gedrosselt${l.paused ? " (Pause)" : ""}`)
