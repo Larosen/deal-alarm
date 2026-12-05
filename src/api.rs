@@ -219,6 +219,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/article/locate", get(locate_article))
         .route("/api/whoami", get(whoami))
         .route("/api/backup", get(backup).post(restore))
+        .route("/api/push", get(push_info))
+        .route("/api/push/subscribe", post(push_subscribe))
+        .route("/api/push/unsubscribe", post(push_unsubscribe))
         .layer(middleware::from_fn(same_site_writes))
         .layer(middleware::from_fn_with_state(state.clone(), basic_auth))
         // äußerste Schicht: Die Besucher-IP steht allen weiteren Schichten zur Verfügung
@@ -312,6 +315,10 @@ fn merge_settings(current: &Settings, body: &Value) -> Result<Settings, ApiError
     let mut merged = serde_json::to_value(current).unwrap();
     for (key, value) in body.as_object().into_iter().flatten() {
         if (key == "ntfy_token" || key == "ha_token") && value == TOKEN_MASK {
+            continue;
+        }
+        // Push-Anmeldungen nur über /api/push
+        if key == "push_subscriptions" {
             continue;
         }
         if let Some(existing) = merged.get(key).cloned() {
@@ -410,6 +417,13 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
     if !state.settings.ha_token.is_empty() {
         data["settings"]["ha_token"] = json!(TOKEN_MASK);
     }
+    // Push-Anmeldungen ohne Adressen und Schlüssel: nur Bezeichnung und Datum
+    data["settings"]["push_subscriptions"] = json!(state
+        .settings
+        .push_subscriptions
+        .iter()
+        .map(|p| json!({"label": p.label_or_host(), "created": p.created}))
+        .collect::<Vec<_>>());
     data["scheduler"]["running"] = json!(app.engine.is_running());
     data["build"] = crate::util::build_info();
     data["activity"] = app.engine.status();
@@ -592,6 +606,39 @@ async fn restore(State(app): State<AppState>, request: Request) -> ApiResult {
     Ok(Json(json!({"ok": true, "watches": count})))
 }
 
+/// Öffentlicher Schlüssel für die Push-Anmeldung im Browser.
+async fn push_info() -> ApiResult {
+    Ok(Json(json!({"public_key": crate::push::public_key()})))
+}
+
+/// Browser für Web-Push anmelden: `{endpoint, keys: {p256dh, auth}, label}` (wie `PushSubscription.toJSON()`).
+async fn push_subscribe(State(app): State<AppState>, request: Request) -> ApiResult {
+    let body = json_body(request).await?;
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let endpoint = text(body.get("endpoint"));
+    let keys = body.get("keys");
+    let (p256dh, auth) = (text(keys.and_then(|k| k.get("p256dh"))), text(keys.and_then(|k| k.get("auth"))));
+    if !endpoint.starts_with("https://") || p256dh.is_empty() || auth.is_empty() {
+        return Err(ApiError::bad("Unvollständige Push-Anmeldung"));
+    }
+    let label = text(body.get("label")).chars().take(60).collect::<String>();
+    app.storage.add_push(crate::storage::PushSubscription { endpoint, p256dh, auth, label, created: crate::util::now_iso() });
+    crate::info!("Push: Gerät angemeldet");
+    Ok(Json(json!({"ok": true, "devices": app.storage.get_settings().push_subscriptions.len()})))
+}
+
+/// Abmelden: `{endpoint}` dieses Browsers, oder `{all: true}` für alle Geräte.
+async fn push_unsubscribe(State(app): State<AppState>, request: Request) -> ApiResult {
+    let body = json_body(request).await?;
+    let endpoints: Vec<String> = if body.get("all").is_some_and(truthy) {
+        app.storage.get_settings().push_subscriptions.into_iter().map(|p| p.endpoint).collect()
+    } else {
+        body.get("endpoint").and_then(Value::as_str).map(|e| vec![e.to_string()]).unwrap_or_default()
+    };
+    let removed = app.storage.remove_push(&endpoints);
+    Ok(Json(json!({"ok": true, "removed": removed})))
+}
+
 /// Vorschlag für die Modellreihe zu einem Gerätenamen bzw. Produkttitel (`?text=…`).
 async fn family_suggestion(Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let text = q.get("text").map(String::as_str).unwrap_or("");
@@ -614,6 +661,7 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
     };
     // Jeder Kanal einzeln, damit ein funktionierender Weg einen kaputten nicht verdeckt
     let results = notifier::send_each(&app.client, &settings, message).await;
+    app.storage.remove_push(&crate::push::take_expired());
     if results.is_empty() {
         return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Kein Benachrichtigungsweg eingerichtet – ntfy-Topic oder Home Assistant eintragen"}))).into_response());
     }
@@ -623,6 +671,7 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
             let name = match channel {
                 notifier::Channel::Ntfy => "ntfy",
                 notifier::Channel::HomeAssistant => "Home Assistant",
+                notifier::Channel::Push => "Push",
             };
             if let Err(e) = r {
                 crate::warn!("Testnachricht über {name} fehlgeschlagen: {e}");
@@ -946,6 +995,32 @@ mod tests {
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&good)).await.0, 200);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&bad)).await.0, 401);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some("Basic !!!")).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn push_subscriptions_are_stored_hidden_and_removable() {
+        let h = harness(None);
+        let (_, info) = call(&h.app, "GET", "/api/push", None, None).await;
+        assert_eq!(info["public_key"].as_str().unwrap().len(), 87, "65 Bytes Base64url");
+        let sub = json!({"endpoint": "https://web.push.apple.com/abc", "keys": {"p256dh": "BPk", "auth": "xyz"}, "label": "iPhone"});
+        let (status, res) = call(&h.app, "POST", "/api/push/subscribe", Some(sub.clone()), None).await;
+        assert_eq!((status.as_u16(), res["devices"].as_u64()), (200, Some(1)));
+        // gleiche Adresse ersetzt statt doppelt
+        call(&h.app, "POST", "/api/push/subscribe", Some(sub), None).await;
+        assert_eq!(h.storage.get_settings().push_subscriptions.len(), 1);
+        // Oberfläche sieht nur Bezeichnung und Datum
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        assert_eq!(state["settings"]["push_subscriptions"][0]["label"], "iPhone");
+        assert!(state["settings"]["push_subscriptions"][0].get("endpoint").is_none());
+        // Einstellungen speichern lässt die Anmeldungen unangetastet
+        call(&h.app, "PUT", "/api/settings", Some(json!({"push_subscriptions": [], "plz": "10115"})), None).await;
+        assert_eq!(h.storage.get_settings().push_subscriptions.len(), 1);
+        // unvollständig oder ohne HTTPS: abgelehnt
+        let (status, _) = call(&h.app, "POST", "/api/push/subscribe", Some(json!({"endpoint": "http://x", "keys": {"p256dh": "a", "auth": "b"}})), None).await;
+        assert_eq!(status, 400);
+        let (_, res) = call(&h.app, "POST", "/api/push/unsubscribe", Some(json!({"endpoint": "https://web.push.apple.com/abc"})), None).await;
+        assert_eq!(res["removed"], 1);
+        assert!(h.storage.get_settings().push_subscriptions.is_empty());
     }
 
     #[tokio::test]

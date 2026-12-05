@@ -62,12 +62,36 @@ pub struct Settings {
     pub pickup_km: i64,
     /// Quellen, die ganz aus sind (für alle Geräte), z. B. ["idealo"]
     pub disabled_sources: Vec<String>,
+    /// Web-Push: angemeldete Geräte (App auf dem Home-Bildschirm); wird nur über /api/push geändert
+    pub push_subscriptions: Vec<PushSubscription>,
     /// Schnellprüfung: Filialen mit unauffälligem Preis nur alle so viele Stunden abfragen (0 = immer alle)
     pub full_scan_hours: i64,
     /// Geräte nahe am Wunschpreis (höchstens so viel Prozent darüber) zusätzlich öfter prüfen …
     pub near_wish_percent: i64,
     /// … und zwar alle so viele Minuten (0 = aus)
     pub near_interval_minutes: i64,
+}
+
+/// Ein für Web-Push angemeldeter Browser (Push-Adresse und Schlüssel aus `pushManager.subscribe`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PushSubscription {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    /// z. B. „iPhone“ – nur zur Anzeige
+    pub label: String,
+    pub created: String,
+}
+
+impl PushSubscription {
+    /// Name für Anzeige und Fehlermeldungen: Bezeichnung oder Host des Push-Dienstes
+    pub fn label_or_host(&self) -> String {
+        if !self.label.is_empty() {
+            return self.label.clone();
+        }
+        reqwest::Url::parse(&self.endpoint).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "Gerät".into())
+    }
 }
 
 impl Settings {
@@ -118,6 +142,7 @@ impl Default for Settings {
             price_max_age_hours: 24,
             pickup_km: 0,
             disabled_sources: Vec::new(),
+            push_subscriptions: Vec::new(),
             full_scan_hours: 12,
             near_wish_percent: 10,
             near_interval_minutes: 60,
@@ -419,6 +444,26 @@ impl Storage {
                 })
                 .collect(),
         }
+    }
+
+    /// Web-Push-Anmeldung speichern (gleiche Push-Adresse ersetzt die alte).
+    pub fn add_push(&self, sub: PushSubscription) {
+        self.with(|s| {
+            s.settings.push_subscriptions.retain(|p| p.endpoint != sub.endpoint);
+            s.settings.push_subscriptions.push(sub);
+        });
+    }
+
+    /// Anmeldungen entfernen (abgemeldet oder abgelaufen). Liefert die Zahl der entfernten.
+    pub fn remove_push(&self, endpoints: &[String]) -> usize {
+        if endpoints.is_empty() {
+            return 0;
+        }
+        self.with(|s| {
+            let before = s.settings.push_subscriptions.len();
+            s.settings.push_subscriptions.retain(|p| !endpoints.contains(&p.endpoint));
+            before - s.settings.push_subscriptions.len()
+        })
     }
 
     pub fn get_settings(&self) -> Settings {

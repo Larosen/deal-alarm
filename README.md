@@ -224,6 +224,19 @@ Geräte und Einstellungen (mit Rückfrage). Die Datei enthält auch die Zugangsd
 Der Alarm geht an jeden eingerichteten Weg: ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald
 einer angenommen hat. Mit beiden Wegen kommt der Alarm auch dann an, wenn einer gestört ist.
 
+### Push direkt aufs Handy (ohne ntfy und Home Assistant)
+
+Der Deal-Alarm kann Alarme selbst als Mitteilung an die App auf dem Home-Bildschirm schicken (iPhone ab iOS 16.4,
+Android, Desktop-Browser). Voraussetzung ist, dass die Oberfläche über **HTTPS** erreichbar ist (z. B. hinter
+Pangolin oder einem anderen Reverse-Proxy); über eine Heimnetz-Adresse (`http://…`) erlauben Browser kein Push.
+
+1. Auf dem iPhone die HTTPS-Adresse in Safari öffnen, **Teilen → „Zum Home-Bildschirm“**, die App starten.
+2. Einstellungen → Benachrichtigungen → **„Push auf diesem Gerät aktivieren“** und Mitteilungen erlauben.
+3. „Testnachricht senden“.
+
+Der Deal-Alarm erzeugt dafür einmalig einen eigenen Schlüssel (`push-key.txt` im Datenordner). Ein Tipp auf die
+Mitteilung öffnet das Angebot. Abgelaufene Anmeldungen (App gelöscht, Mitteilungen aus) werden automatisch entfernt.
+
 ### ntfy
 
 1. ntfy-App (Android/iOS) installieren oder <https://ntfy.sh/app> öffnen.

@@ -214,3 +214,19 @@ test("Sicherung herunterladen und wieder einspielen", async ({ page }) => {
   await dialog.locator("#restore-file").setInputFiles({ name: "kaputt.json", mimeType: "application/json", buffer: Buffer.from('{"hallo":1}') });
   await expect(dialog.locator("#restore-result")).toContainText("Nicht eingespielt");
 });
+
+test("Push direkt aufs Handy: Status und angemeldete Geräte", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await expect(dialog.locator("#push-status")).toContainText("Noch kein Gerät angemeldet");
+  // 127.0.0.1 gilt als sicher: der Knopf zum Aktivieren ist da
+  await expect(dialog.getByRole("button", { name: "Push auf diesem Gerät aktivieren" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  // ein Gerät meldet sich an (wie die iPhone-App)
+  await request.post("/api/push/subscribe", { data: { endpoint: "https://web.push.apple.com/test-e2e", keys: { p256dh: "BPk", auth: "xyz" }, label: "iPhone" } });
+  await page.reload();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("#push-status")).toContainText("Angemeldet: iPhone.");
+  await request.post("/api/push/unsubscribe", { data: { all: true } });
+});

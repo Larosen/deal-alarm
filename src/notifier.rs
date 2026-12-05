@@ -27,12 +27,42 @@ pub fn ha_configured(settings: &Settings) -> bool {
         && (!settings.ha_webhook_id.trim().is_empty() || (!settings.ha_service.trim().is_empty() && !settings.ha_token.trim().is_empty()))
 }
 
+/// Sind Geräte für Web-Push angemeldet?
+pub fn push_configured(settings: &Settings) -> bool {
+    !settings.push_subscriptions.is_empty()
+}
+
+/// Kontakt im VAPID-Token: die eigene HTTPS-Adresse, sonst eine neutrale Platzhalter-Adresse
+fn push_contact(settings: &Settings) -> String {
+    let url = settings.public_url.trim();
+    if url.starts_with("https://") { url.to_string() } else { "mailto:deal-alarm@example.org".to_string() }
+}
+
+/// Web-Push an alle angemeldeten Geräte. Abgelaufene Anmeldungen landen in [`crate::push::take_expired`].
+pub async fn send_push(client: &reqwest::Client, settings: &Settings, msg: &Message<'_>) -> Result<String, String> {
+    let url = msg.click.filter(|c| !c.is_empty()).map(str::to_string).or_else(|| msg.app_link.clone());
+    let payload = crate::push::Payload { title: msg.title, body: msg.message, url: url.as_deref(), tag: msg.title };
+    let out = crate::push::send_all(client, &settings.push_subscriptions, &push_contact(settings), &payload).await;
+    crate::push::remember_expired(&out.expired);
+    if out.delivered == 0 {
+        let mut reasons = out.errors;
+        if !out.expired.is_empty() {
+            reasons.push(format!("{} Anmeldung(en) abgelaufen – Push auf dem Gerät neu aktivieren", out.expired.len()));
+        }
+        return Err(reasons.join(" · "));
+    }
+    for e in &out.errors {
+        crate::warn!("Push teilweise fehlgeschlagen – {e}");
+    }
+    Ok(format!("an {} Gerät{}", out.delivered, if out.delivered == 1 { "" } else { "e" }))
+}
+
 /// Sendet an alle eingerichteten Kanäle. Liefert eine kurze Beschreibung der Kanäle, die angenommen haben
 /// (z. B. „ntfy-ID abc123, Home Assistant notify.mobile_app_iphone“).
 pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_>) -> Result<String, String> {
-    let (use_ntfy, use_ha) = (ntfy_configured(settings), ha_configured(settings));
-    if !use_ntfy && !use_ha {
-        return Err("Kein Benachrichtigungskanal eingerichtet – ntfy-Topic oder Home Assistant in den Einstellungen eintragen".into());
+    let (use_ntfy, use_ha, use_push) = (ntfy_configured(settings), ha_configured(settings), push_configured(settings));
+    if !use_ntfy && !use_ha && !use_push {
+        return Err("Kein Benachrichtigungskanal eingerichtet – Push, ntfy-Topic oder Home Assistant in den Einstellungen eintragen".into());
     }
     let mut ok = Vec::new();
     let mut errors = Vec::new();
@@ -46,6 +76,12 @@ pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_
         match send_home_assistant(client, settings, &msg).await {
             Ok(target) => ok.push(format!("Home Assistant {target}")),
             Err(e) => errors.push(format!("Home Assistant: {e}")),
+        }
+    }
+    if use_push {
+        match send_push(client, settings, &msg).await {
+            Ok(target) => ok.push(format!("Push {target}")),
+            Err(e) => errors.push(format!("Push: {e}")),
         }
     }
     if ok.is_empty() {
@@ -87,6 +123,7 @@ fn reach_error(base: &str, e: &reqwest::Error) -> String {
 pub enum Channel {
     Ntfy,
     HomeAssistant,
+    Push,
 }
 
 /// Testnachricht über jeden eingerichteten Kanal einzeln: (Kanal, Ergebnis).
@@ -97,6 +134,9 @@ pub async fn send_each(client: &reqwest::Client, settings: &Settings, msg: Messa
     }
     if ha_configured(settings) {
         out.push((Channel::HomeAssistant, send_home_assistant(client, settings, &msg).await));
+    }
+    if push_configured(settings) {
+        out.push((Channel::Push, send_push(client, settings, &msg).await));
     }
     out
 }

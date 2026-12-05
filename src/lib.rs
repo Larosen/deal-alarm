@@ -8,6 +8,7 @@ pub mod clientip;
 pub mod debug;
 pub mod model;
 pub mod notifier;
+pub mod push;
 pub mod ratelimit;
 pub mod scan;
 pub mod shops;
