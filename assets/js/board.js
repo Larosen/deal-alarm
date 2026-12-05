@@ -2,7 +2,7 @@
 import { $, api, euro, when } from "./core.js";
 import { SHOP_LABELS, SOURCES, load, state } from "./main.js";
 import { OFFER_SHOPS, openStores } from "./stores.js";
-import { openWatchDialog } from "./watch.js";
+import { historyLow, openWatchDialog, priceParts } from "./watch.js";
 
 export function render() {
   const sch = state.scheduler;
@@ -11,7 +11,7 @@ export function render() {
   const busy = Object.values(state.activity || {}).filter((a) => a.current || a.queue.length);
   if (busy.length) {
     status.replaceChildren(Object.assign(document.createElement("span"), { className: "dot" }));
-    status.append(busy.map((a) => {
+    status.append(...busy.map((a) => {
       const p = a.progress || {};
       let text = `${a.label}: `;
       const name = names[a.current] || "…";
@@ -19,10 +19,10 @@ export function render() {
       text += a.current ? `${short} ${p.planned ? `${p.done}/${p.planned}` : "startet"}` : "wartet";
       if (a.queue.length) text += ` (+${a.queue.length})`;
       return text;
-    }).join(" · "));
+    }).map((t) => Object.assign(document.createElement("span"), { className: "st", textContent: t })));
   } else {
-    const next = state.settings.scheduler_enabled ? `nächste: ${when(sch.next_run)}` : "Automatik aus";
-    status.textContent = `Letzte Prüfung: ${when(sch.last_end)} · ${next}`;
+    const next = state.settings.scheduler_enabled ? `nächste ${when(sch.next_run)}` : "Automatik aus";
+    status.replaceChildren(...[`Zuletzt geprüft ${when(sch.last_end)}`, next].map((t) => Object.assign(document.createElement("span"), { className: "st", textContent: t })));
   }
 
   status.title = status.textContent;
@@ -108,118 +108,168 @@ export function bestOf(w, shops) {
   return best;
 }
 
-export function renderBoard() {
-  const columns = SOURCES.map((s) => s.id).filter((id) => state.watches.some((w) => isActive(w, id)));
-  const head = $("#board-head");
-  const headKey = columns.join(",");
-  if (head.dataset.key !== headKey) {
-    head.dataset.key = headKey;
-    head.replaceChildren(...["Gerät", "Wunschpreis", "Bester Preis", ...columns.map((c) => SHOP_LABELS[c])].map((t, i) => {
-      const th = document.createElement("th");
-      th.textContent = t;
-      if (i === 0) th.className = "dev";
-      return th;
-    }));
-    rowCache.clear();
-  }
-  const hits = state.watches.filter((w) => w.enabled && Object.values(w.results || {}).some((r) => r.is_deal)).length;
-  const n = state.watches.length;
-  $("#summary").textContent = n === 0 ? "" : `${n} ${n === 1 ? "Gerät" : "Geräte"}, ${hits === 0 ? "keins" : hits === 1 ? "eins" : hits} davon zum Wunschpreis`;
+// ---------- Übersicht ----------
+// Wer ein Schnäppchen sucht, will wissen: Wo ist es heute am günstigsten, wie weit ist das vom Wunschpreis weg,
+// und wo kann ich kaufen. Darum Karten statt Shop-Matrix, sortiert nach Dringlichkeit:
+// erst was den Wunschpreis erreicht hat, dann was knapp dran ist, dann der Rest. Shop-Probleme stehen erst im Detail.
+export const NEAR = 0.05; // bis 5 % über Wunsch = „knapp dran“
 
-  const body = $("#board-body");
-  const rows = [];
-  for (const w of state.watches) {
-    const acts = Object.entries(state.activity || {}).filter(([, a]) => a.current === w.id || a.queue.includes(w.id))
-      .map(([shop, a]) => [shop, a.current === w.id ? a.progress : null, a.queue.indexOf(w.id)]);
-    const key = JSON.stringify([w, acts, headKey, expanded.has(w.id)]);
-    let cached = rowCache.get(w.id);
-    if (!cached || cached.key !== key) {
-      cached = { key, rows: renderRow(w, columns) };
-      rowCache.set(w.id, cached);
-    }
-    rows.push(...cached.rows);
-  }
-  for (const id of [...rowCache.keys()]) if (!state.watches.some((w) => w.id === id)) rowCache.delete(id);
-  if (rows.length !== body.children.length || rows.some((el, i) => body.children[i] !== el)) body.replaceChildren(...rows);
-  $("#sheet").classList.toggle("hidden", n === 0);
-  $("#legend").classList.toggle("hidden", n === 0);
-  $("#empty").classList.toggle("hidden", n > 0);
+export function statusOf(w, best) {
+  if (!w.enabled) return "paused";
+  if (!best) return "none";
+  const over = (best.price - w.target_price) / w.target_price;
+  return over <= 0 ? "hit" : over <= NEAR ? "near" : "far";
 }
 
-export function renderRow(w, columns) {
-  const tr = document.createElement("tr");
-  tr.className = "item";
+const GROUPS = [
+  { id: "hit", title: "Jetzt zuschlagen", note: "Wunschpreis erreicht" },
+  { id: "near", title: "Knapp dran", note: "höchstens 5 % über dem Wunschpreis" },
+  { id: "far", title: "Noch zu teuer", note: "" },
+  { id: "none", title: "Noch ohne Preis", note: "kein Shop hat gerade ein passendes Angebot" },
+  { id: "paused", title: "Pausiert", note: "" },
+];
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+
+export function renderBoard() {
+  const columns = SOURCES.map((s) => s.id).filter((id) => state.watches.some((w) => isActive(w, id)));
+  const colKey = columns.join(",");
+  const n = state.watches.length;
+  const board = $("#board");
+  const byGroup = Object.fromEntries(GROUPS.map((g) => [g.id, []]));
+  for (const w of state.watches) {
+    const best = bestOf(w, columns);
+    const st = statusOf(w, best);
+    const acts = Object.entries(state.activity || {}).filter(([, a]) => a.current === w.id || a.queue.includes(w.id))
+      .map(([shop, a]) => [shop, a.current === w.id ? a.progress : null, a.queue.indexOf(w.id)]);
+    const key = JSON.stringify([w, acts, colKey, expanded.has(w.id)]);
+    let cached = rowCache.get(w.id);
+    if (!cached || cached.key !== key) {
+      cached = { key, rows: renderCard(w, columns, best, st, acts) };
+      rowCache.set(w.id, cached);
+    }
+    // innerhalb der Gruppe: am nächsten am Wunschpreis zuerst
+    byGroup[st].push({ card: cached.rows[1], gap: best ? (best.price - w.target_price) / w.target_price : 9 });
+  }
+  for (const id of [...rowCache.keys()]) if (!state.watches.some((w) => w.id === id)) rowCache.delete(id);
+
+  const sections = [];
+  for (const g of GROUPS) {
+    const items = byGroup[g.id].sort((a, b) => a.gap - b.gap);
+    if (!items.length) continue;
+    let sec = board.querySelector(`section[data-group="${g.id}"]`);
+    if (!sec) {
+      sec = el("section", `group g-${g.id}`);
+      sec.dataset.group = g.id;
+      const h = el("h2", "group-title", g.title);
+      h.append(el("span", "group-count"));
+      sec.append(h);
+      if (g.note) sec.append(el("p", "group-note", g.note));
+      sec.append(el("div", "cards"));
+    }
+    sec.querySelector(".group-count").textContent = items.length;
+    const list = sec.querySelector(".cards");
+    const cards = items.map((i) => i.card);
+    if (cards.length !== list.children.length || cards.some((c, i) => list.children[i] !== c)) list.replaceChildren(...cards);
+    sections.push(sec);
+  }
+  if (sections.length !== board.children.length || sections.some((s, i) => board.children[i] !== s)) board.replaceChildren(...sections);
+  $("#empty").classList.toggle("hidden", n > 0);
+  $("#board-foot").classList.toggle("hidden", n === 0);
+}
+
+// Wo das beste Angebot herkommt, lesbar: „expert, THEINER Vilshofen“
+function whereLong(shop, r) {
+  const seller = whereShort(shop, r);
+  return seller && seller.toLowerCase() !== SHOP_LABELS[shop].toLowerCase() ? `${SHOP_LABELS[shop]}, ${seller}` : SHOP_LABELS[shop];
+}
+
+// Gibt [Kopf, Karte] zurück; der Kopf ist der fokussierbare Knopf (für den Link aus dem Alarm)
+export function renderCard(w, columns, best, st, acts) {
   const open = expanded.has(w.id);
-  tr.classList.toggle("open", open);
-  tr.classList.toggle("paused", !w.enabled);
-  tr.tabIndex = 0;
-  tr.setAttribute("aria-expanded", String(open));
+  const card = el("article", `card s-${st}`);
+  card.dataset.id = w.id;
+  card.classList.toggle("open", open);
 
-  const best = bestOf(w, columns);
-  const dev = document.createElement("td");
-  dev.className = "dev";
-  dev.append(Object.assign(document.createElement("span"), { className: "chev", ariaHidden: "true", textContent: "›" }));
-  const name = document.createElement("span");
-  name.className = "dev-name";
-  name.textContent = w.name || "(ohne Name)";
-  dev.append(name);
-  const sub = !w.enabled ? "pausiert" : w.family ? `alle Varianten ${w.family}` : (w.ean ? `EAN ${w.ean}` : "");
-  if (sub) dev.append(Object.assign(document.createElement("span"), { className: "dev-sub", textContent: sub }));
-  // auf dem Handy steht der Wunschpreis hier statt in einer eigenen Spalte
-  dev.append(Object.assign(document.createElement("span"), { className: "dev-sub dev-wish", textContent: `Wunsch ${euro(w.target_price)}` }));
+  const head = el("div", "card-head");
+  head.tabIndex = 0;
+  head.setAttribute("role", "button");
+  head.setAttribute("aria-expanded", String(open));
 
-  const wish = Object.assign(document.createElement("td"), { className: "num wish", textContent: fmtNum(w.target_price) });
-  const bestTd = document.createElement("td");
-  bestTd.className = "num best";
+  const nameBox = el("div", "c-name");
+  nameBox.append(el("h3", "", w.name || "(ohne Name)"));
+  const wishLine = el("p", "c-wish");
+  wishLine.append(el("span", "c-wish-label", "Wunsch "), el("strong", "c-wish-price", euro(w.target_price)));
+  if (w.family) wishLine.append(el("span", "c-family", ` alle Varianten ${w.family}`));
+  nameBox.append(wishLine);
+
+  const priceBox = el("div", "c-price");
+  if (best) {
+    const r = w.results[best.shop];
+    const p = el("span", "price");
+    p.append(priceParts(best.price));
+    priceBox.append(p, el("span", "c-where", whereLong(best.shop, r)));
+  } else {
+    priceBox.append(el("span", "price none", "kein Preis"));
+  }
+
+  // Abstand zum Wunschpreis: eine Leiste, die mit dem Abstand wächst; erreicht = grün und voll
+  const gapBox = el("div", "c-gap");
   if (best) {
     const diff = best.price - w.target_price;
-    bestTd.append(Object.assign(document.createElement("span"), { className: "main", textContent: fmtNum(best.price) }));
-    const sub = document.createElement("span");
-    sub.className = "sub";
-    sub.textContent = diff <= 0
+    const over = diff / w.target_price;
+    const bar = el("div", "gap-bar");
+    bar.setAttribute("aria-hidden", "true");
+    const fill = el("i");
+    fill.style.width = diff <= 0 ? "100%" : `${Math.max(3, Math.min(100, over * 400))}%`;
+    bar.append(fill);
+    const low = historyLow(w);
+    gapBox.append(bar, el("p", "gap-text", diff <= 0
       ? `${fmtNum(-diff)} € unter Wunsch`
-      : `${fmtNum(Math.round(diff))} € (${pct(diff / w.target_price * 100)} %) darüber`;
-    bestTd.append(sub);
-    bestTd.classList.toggle("hit", diff <= 0);
+      : `noch ${fmtNum(Math.round(diff))} € (${pct(over * 100)} %) darüber`));
+    if (low) gapBox.append(el("p", `gap-low${best.price <= low ? " record" : ""}`, best.price <= low ? "so günstig wie seit 3 Monaten nicht" : `3-Monats-Tief ${euro(low)}`));
+  }
+
+  const foot = el("div", "c-foot");
+  const active = columns.filter((c) => isActive(w, c));
+  const found = active.filter((c) => { const r = (w.results || {})[c]; return r && !r.error && r.available && r.price != null; }).length;
+  const problems = active.filter((c) => { const r = (w.results || {})[c]; return r && r.error; }).length;
+  const running = acts.find(([, prog]) => prog);
+  const info = el("span", "c-cover");
+  if (running) {
+    const prog = running[1] || {};
+    info.classList.add("running");
+    info.textContent = `${SHOP_LABELS[running[0]]} wird geprüft${prog.planned ? `, ${prog.done} von ${prog.planned}` : ""}`;
   } else {
-    bestTd.append(Object.assign(document.createElement("span"), { className: "main muted", textContent: "–" }));
+    info.textContent = `${found} von ${active.length} Shops mit Preis${problems ? `, ${problems} mit Problem` : ""}`;
   }
-  tr.append(dev, wish, bestTd);
-
-  for (const shop of columns) {
-    const c = cellState(w, shop);
-    const td = document.createElement("td");
-    td.className = `num cell ${c.cls}`;
-    if (w.enabled && best && c.price != null && c.price === best.price && c.cls !== "hit") td.classList.add("top");
-    if (c.cls !== "off") {
-      td.append(Object.assign(document.createElement("span"), { className: "main", textContent: c.main }));
-      if (c.sub) td.append(Object.assign(document.createElement("span"), { className: "sub", textContent: c.sub }));
-      const r = (w.results || {})[shop];
-      td.title = r ? (r.error || r.detail || "") : "";
-      if (c.queued) {
-        td.classList.add("queued");
-        td.append(Object.assign(document.createElement("span"), { className: "queue-mark", title: "wartet auf die nächste Prüfung", ariaLabel: "wartet auf Prüfung" }));
-      }
-    }
-    tr.append(td);
+  foot.append(info);
+  if (best && w.results[best.shop].url) {
+    const a = el("a", "buy", st === "hit" ? "Zum Angebot" : "Ansehen");
+    a.href = w.results[best.shop].url; a.target = "_blank"; a.rel = "noopener";
+    foot.append(a);
   }
 
-  const detail = document.createElement("tr");
-  detail.className = "detail";
+  head.append(nameBox, priceBox, gapBox, foot);
+  const detail = el("div", "card-detail");
   detail.hidden = !open;
-  const cell = document.createElement("td");
-  cell.colSpan = 3 + columns.length;
-  if (open) cell.append(renderDetail(w, columns, best));
-  detail.append(cell);
+  if (open) detail.append(renderDetail(w, columns, best));
+  card.append(head, detail);
 
   const toggle = () => {
     if (expanded.has(w.id)) expanded.delete(w.id); else expanded.add(w.id);
     saveExpanded();
     renderBoard();
+    rowCache.get(w.id)?.rows[0].focus({ preventScroll: true });
   };
-  tr.addEventListener("click", (ev) => { if (!ev.target.closest("a, button")) toggle(); });
-  tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
-  return [tr, detail];
+  head.addEventListener("click", (ev) => { if (!ev.target.closest("a, button")) toggle(); });
+  head.addEventListener("keydown", (ev) => { if (ev.target === head && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); toggle(); } });
+  return [head, card];
 }
 
 // Preisskala: alle Shop-Preise und der Wunschpreis auf einer Achse
@@ -230,7 +280,8 @@ export function renderScale(w, columns) {
     if (r && !r.error && r.available && r.price != null) points.push({ shop, price: r.price, hit: !!r.is_deal });
   }
   if (!points.length) return null;
-  const values = [...points.map((p) => p.price), w.target_price];
+  const low = historyLow(w);
+  const values = [...points.map((p) => p.price), w.target_price, ...(low ? [low] : [])];
   let lo = Math.min(...values), hi = Math.max(...values);
   const pad = Math.max((hi - lo) * 0.08, hi * 0.02);
   lo -= pad; hi += pad;
@@ -249,7 +300,17 @@ export function renderScale(w, columns) {
   const wishEl = Object.assign(document.createElement("div"), { className: "wishline" });
   wishEl.style.left = `${x(w.target_price)}%`;
   wishEl.append(Object.assign(document.createElement("span"), { textContent: `Wunsch ${euro(w.target_price)}` }));
-  wrap.append(axis, wishEl);
+  // Alarm-Zone: alles links vom Wunschpreis löst den Alarm aus
+  const zone = Object.assign(document.createElement("div"), { className: "alarmzone" });
+  zone.style.width = `${x(w.target_price)}%`;
+  wrap.append(zone, axis, wishEl);
+  if (low) {
+    const lowEl = Object.assign(document.createElement("div"), { className: "lowline", title: "Tiefstpreis der letzten 3 Monate (idealo)" });
+    lowEl.style.left = `${x(low)}%`;
+    lowEl.append(Object.assign(document.createElement("span"), { textContent: `3-Monats-Tief ${fmtNum(low)}` }));
+    wrap.append(lowEl);
+  }
+  const cheapest = groups.length ? groups[0].price : 0;
   // Beschriftungen ohne Überlappung: der Reihe nach auf die erste freie Ebene (unten, oben, weiter unten, weiter oben).
   // Breite grob geschätzt (Skala ca. 1000 px breit, 6,6 px je Zeichen).
   const levels = [[], [], [], []];
@@ -262,7 +323,8 @@ export function renderScale(w, columns) {
     if (level < 0) level = 0;
     levels[level].push(span);
     const dot = document.createElement("div");
-    dot.className = `dot${g.hit ? " hit" : ""} l${level}`;
+    const dear = !g.hit && cheapest && (g.price - cheapest) / cheapest > 0.1;
+    dot.className = `dot${g.hit ? " hit" : ""}${g.price === cheapest && !g.hit ? " cheapest" : ""}${dear ? " dear" : ""} l${level}`;
     dot.style.left = `${px}%`;
     dot.append(Object.assign(document.createElement("span"), { textContent: text }));
     wrap.append(dot);
@@ -278,12 +340,15 @@ export function renderDetail(w, columns, best) {
 
   const list = document.createElement("ul");
   list.className = "shoplist";
-  for (const shop of columns) {
-    if (!isActive(w, shop)) continue;
+  // günstigste zuerst, dann ohne Preis, Probleme am Ende
+  const rank = (shop) => { const c = cellState(w, shop); return c.price != null ? c.price : c.cls === "warn" ? 1e12 : 1e11; };
+  for (const shop of columns.filter((s) => isActive(w, s)).sort((a, b) => rank(a) - rank(b))) {
     const r = (w.results || {})[shop];
     const c = cellState(w, shop);
     const li = document.createElement("li");
     li.className = c.cls;
+    if (best && c.price != null && c.price > best.price) li.classList.add((c.price - best.price) / best.price > 0.1 ? "dear" : "mid");
+    if (best && c.price === best.price) li.classList.add("cheapest");
     const nameEl = document.createElement("span");
     nameEl.className = "s-name";
     if (r && r.url) {
@@ -291,6 +356,8 @@ export function renderDetail(w, columns, best) {
       nameEl.append(a);
     } else nameEl.textContent = SHOP_LABELS[shop];
     const price = Object.assign(document.createElement("span"), { className: "s-price", textContent: c.price != null ? euro(c.price) : "" });
+    if (best && c.price != null && c.price > best.price) price.append(el("small", "s-markup", `+${pct((c.price - best.price) / best.price * 100)} %`));
+    else if (best && c.price === best.price) price.append(el("small", "s-markup best", "am günstigsten"));
     const text = document.createElement("span");
     text.className = "s-text";
     let msg;

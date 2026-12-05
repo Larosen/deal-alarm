@@ -9,31 +9,28 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">Deal-Alarm <span id="brand-version" class="version" title="Programmstand"></span></div>
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-name">Deal-Alarm</span>
+      <span id="brand-version" class="version" title="Programmstand"></span>
+    </div>
+    <nav class="actions">
+      <button id="btn-add" class="primary">Gerät hinzufügen</button>
+      <button id="btn-check-all">Alle jetzt prüfen</button>
+      <button id="btn-log" class="quiet">Protokoll</button>
+      <button id="btn-settings" class="quiet">Einstellungen</button>
+    </nav>
+  </div>
   <div class="status" id="status">…</div>
-  <nav class="actions">
-    <button id="btn-check-all" class="primary">Alle jetzt prüfen</button>
-    <button id="btn-add">Gerät hinzufügen</button>
-    <button id="btn-log">Protokoll</button>
-    <button id="btn-settings">Einstellungen</button>
-  </nav>
 </header>
 
 <main>
-  <p id="summary" class="summary"></p>
-  <div class="sheet" id="sheet">
-    <table class="board" id="board">
-      <thead><tr id="board-head"></tr></thead>
-      <tbody id="board-body"></tbody>
-    </table>
+  <div id="board" class="board"></div>
+  <div id="empty" class="empty hidden">
+    <h2>Noch nichts auf der Liste</h2>
+    <p>Leg ein Gerät an und sag, was es dir wert ist. Sobald ein Shop deinen Wunschpreis erreicht, kommt eine Nachricht.</p>
   </div>
-  <p id="legend" class="legend">
-    <span><i class="sw sw-hit"></i>Wunschpreis erreicht</span>
-    <span><i class="sw sw-best"></i>bester Preis, noch darüber</span>
-    <span><i class="sw sw-warn"></i>Problem, Details beim Aufklappen</span>
-    <span id="brand-sources"></span>
-  </p>
-  <p id="empty" class="empty hidden">Noch keine Geräte. Mit „Gerät hinzufügen“ legst du eins an – erreicht ein Shop deinen Wunschpreis, kommt eine Nachricht per ntfy.</p>
+  <p id="board-foot" class="board-foot"><span id="brand-sources"></span></p>
 </main>
 
 <!-- Gerät anlegen / bearbeiten -->
@@ -65,8 +62,20 @@
         </div>
       </div>
       <div class="target-slider" id="target-slider">
-        <label for="target-range">Rabatt auf den aktuell besten Preis</label>
-        <input type="range" id="target-range" min="0" max="60" step="0.5" value="10">
+        <div class="ts-head">
+          <label for="target-range">Wunschpreis einstellen</label>
+          <span class="ts-readout" id="ts-readout" aria-hidden="true"></span>
+        </div>
+        <!-- Preisschiene: rechts der beste Preis heute, nach links wird es günstiger.
+             Die Zonen zeigen, wie realistisch der Wunschpreis ist (Tiefstpreis aus dem idealo-Verlauf oder Faustregel). -->
+        <div class="ts-rail" id="ts-rail">
+          <div class="ts-zones" id="ts-zones" aria-hidden="true"></div>
+          <div class="ts-track" aria-hidden="true"><div class="ts-fill" id="ts-fill"></div></div>
+          <div class="ts-marks" id="ts-marks" aria-hidden="true"></div>
+          <input type="range" id="target-range" min="0" max="40" step="0.5" value="10" dir="rtl">
+        </div>
+        <div class="ts-ends" aria-hidden="true"><span id="ts-end-low"></span><span id="ts-end-ref"></span></div>
+        <div class="ts-chips" id="ts-chips" role="group" aria-label="Schnellwahl Rabatt"></div>
         <output id="target-discount" for="target-range target_price"></output>
       </div>
     </fieldset>

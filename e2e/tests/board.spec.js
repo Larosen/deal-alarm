@@ -1,63 +1,68 @@
-// Preistabelle: Übersicht, Farben, Aufklappen, Aktionen
+// Schnäppchenliste: Gruppen nach Dringlichkeit, Karten, Aufklappen, Aktionen
 const { test, expect } = require("@playwright/test");
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("#board-body tr.item")).toHaveCount(5);
+  await expect(page.locator(".card")).toHaveCount(5);
 });
 
-test("zeigt Geräte, Shops und Zusammenfassung", async ({ page }) => {
-  await expect(page.locator("#summary")).toHaveText("5 Geräte, 2 davon zum Wunschpreis");
-  const head = page.locator("#board-head th");
-  await expect(head).toContainText(["Gerät", "Wunschpreis", "Bester Preis", "expert", "Euronics", "Amazon", "MediaMarkt", "Saturn", "idealo", "mydealz"]);
-  const s94 = page.locator("tr.item", { hasText: "GQ65S94HAEXZG" });
-  await expect(s94.locator("td.best")).toContainText("1.379");
-  await expect(s94.locator("td.best")).toContainText("21 € unter Wunsch");
-  await expect(s94.locator("td.cell.hit")).toHaveCount(1);
-  await expect(s94.locator("td.cell.warn").first()).toContainText("anderes Gerät");
-  const s95 = page.locator("tr.item", { hasText: "GQ65S95HFTXZG" });
-  await expect(s95.locator("td.cell.top")).toContainText("1.679");
-  await expect(s95.locator("td.best")).toContainText("darüber");
+test("gruppiert nach Dringlichkeit und zeigt besten Preis, Abstand und Kauflink", async ({ page }) => {
+  await expect(page.locator(".group-title")).toContainText(["Jetzt zuschlagen", "Noch zu teuer", "Pausiert"]);
+  const hit = page.locator('section[data-group="hit"]');
+  await expect(hit.locator(".group-count")).toHaveText("2");
+  const s94 = hit.locator(".card", { hasText: "GQ65S94HAEXZG" });
+  await expect(s94.locator(".c-price")).toContainText("1.379");
+  await expect(s94.locator(".c-where")).toHaveText("expert, THEINER Vilshofen");
+  await expect(s94.locator(".gap-text")).toHaveText("21 € unter Wunsch");
+  await expect(s94.locator("a.buy")).toHaveText("Zum Angebot");
+  await expect(s94.locator(".c-cover")).toContainText("5 mit Problem");
+  const s95 = page.locator('section[data-group="far"] .card', { hasText: "GQ65S95HFTXZG" });
+  await expect(s95.locator(".c-price")).toContainText("1.679");
+  await expect(s95.locator(".gap-text")).toContainText("darüber");
 });
 
 test("Aufklappen zeigt Preisskala, Details und bleibt nach dem Neuladen offen", async ({ page }) => {
-  const row = page.locator("tr.item", { hasText: "GQ65S95HFTXZG" });
+  const row = page.locator(".card-head", { hasText: "GQ65S95HFTXZG" });
   await row.click();
   await expect(row).toHaveAttribute("aria-expanded", "true");
-  const detail = page.locator("tr.detail:not([hidden])");
+  const detail = page.locator(".card-detail:not([hidden])");
   await expect(detail.locator(".scale .wishline")).toContainText("Wunsch 1.500,00 €");
   await expect(detail.locator(".scale .dot")).toHaveCount(4); // MediaMarkt und Saturn teilen sich einen Punkt
   await expect(detail.locator(".shoplist li")).toHaveCount(7);
+  // günstigster Shop zuerst, Probleme am Ende
+  await expect(detail.locator(".shoplist li").first()).toHaveClass(/cheapest/);
+  await expect(detail.locator(".shoplist li").first()).toContainText("Euronics");
+  await expect(detail.locator(".shoplist li").last()).toHaveClass(/warn/);
   await expect(detail.getByRole("button", { name: /Alle Filialpreise/ })).toHaveCount(2);
   await page.reload();
-  await expect(page.locator("tr.detail:not([hidden]) .scale")).toBeVisible();
+  await expect(page.locator(".card-detail:not([hidden]) .scale")).toBeVisible();
   // per Tastatur wieder zuklappen
-  await page.locator("tr.item", { hasText: "GQ65S95HFTXZG" }).focus();
+  await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("tr.detail:not([hidden])")).toHaveCount(0);
+  await expect(page.locator(".card-detail:not([hidden])")).toHaveCount(0);
 });
 
 test("Händler-Variante wird angeboten, aber nicht als Preis gezählt", async ({ page }) => {
-  await page.locator("tr.item", { hasText: "GQ65S94HAEXZG" }).click();
-  const detail = page.locator("tr.detail:not([hidden])");
+  await page.locator(".card-head", { hasText: "GQ65S94HAEXZG" }).click();
+  const detail = page.locator(".card-detail:not([hidden])");
   await expect(detail.getByRole("button", { name: "Als Euronics-Produkt übernehmen" })).toBeVisible();
   await expect(detail.locator(".shoplist li.warn").first()).toContainText("anderen Gerät");
 });
 
 test("Pausieren und Fortsetzen", async ({ page }) => {
-  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
   await row.click();
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Pausieren" }).click();
-  await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" })).toHaveClass(/paused/);
-  await page.locator("tr.detail:not([hidden])").getByRole("button", { name: "Fortsetzen" }).click();
-  await expect(page.locator("tr.item", { hasText: "LG OLED65G68LW" })).not.toHaveClass(/paused/);
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Pausieren" }).click();
+  await expect(page.locator('section[data-group="paused"] .card', { hasText: "LG OLED65G68LW" })).toHaveCount(1);
+  await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Fortsetzen" }).click();
+  await expect(page.locator('section[data-group="paused"] .card', { hasText: "LG OLED65G68LW" })).toHaveCount(0);
 });
 
 test("lädt nur eigene Dateien, Schriften kommen vom eigenen Server", async ({ page, baseURL }) => {
   const foreign = [];
   page.on("request", (r) => { if (!r.url().startsWith(baseURL)) foreign.push(r.url()); });
   await page.reload();
-  await expect(page.locator("#board-body tr.item")).toHaveCount(5);
+  await expect(page.locator(".card")).toHaveCount(5);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check('600 16px "IBM Plex Sans"'))).toBe(true);
   expect(await page.evaluate(() => [...document.fonts].some((f) => f.family.includes("IBM Plex Sans") && f.status === "loaded"))).toBe(true);
@@ -67,22 +72,24 @@ test("lädt nur eigene Dateien, Schriften kommen vom eigenen Server", async ({ p
 test("Link aus dem Alarm klappt das Gerät auf", async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await page.goto("/#geraet=a4");
-  const row = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
   await expect(row).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeFocused();
   await expect(page).toHaveURL(/\/$/);
 });
 
-test("Zellen zeigen Varianten-Hinweis und gefilterte Angebote verständlich", async ({ page }) => {
-  const lg = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
-  await expect(lg.locator("td.cell.warn").filter({ hasText: "andere Variante" })).toHaveCount(2);
-  await expect(lg.locator("td.cell").filter({ hasText: "gefiltert" })).toHaveCount(1);
+test("Shop-Probleme stehen erst im Detail, die Karte nennt nur die Zahl", async ({ page }) => {
+  const lg = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
+  await expect(lg.locator(".c-cover")).toContainText("3 mit Problem");
+  await lg.click();
+  const detail = page.locator(".card-detail:not([hidden])");
+  await expect(detail.locator(".shoplist li.warn")).toHaveCount(3);
 });
 
 test("Mit Modellreihe: alte Varianten-Rückfrage wird als automatisch erklärt", async ({ page }) => {
-  const lg = page.locator("tr.item", { hasText: "LG OLED65G68LW" });
+  const lg = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
   await lg.click();
-  const detail = page.locator("tr.detail:not([hidden])");
+  const detail = page.locator(".card-detail:not([hidden])");
   await expect(detail.getByRole("button", { name: "Als MediaMarkt-Produkt übernehmen" })).toBeVisible();
   // Modellreihe eintragen
   await detail.getByRole("button", { name: "Bearbeiten" }).click();
