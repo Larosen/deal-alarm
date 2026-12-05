@@ -225,13 +225,18 @@ export function renderCard(w, columns, best, st, acts) {
   card.dataset.id = w.id;
   card.classList.toggle("open", open);
 
+  // Die ganze Karte lässt sich antippen; für Tastatur und Screenreader ist der Gerätename der Knopf
+  // (keine Links oder Knöpfe in einem Knopf)
   const head = el("div", "card-head");
-  head.tabIndex = 0;
-  head.setAttribute("role", "button");
-  head.setAttribute("aria-expanded", String(open));
+  const toggleBtn = el("button", "c-toggle", w.name || "(ohne Name)");
+  toggleBtn.type = "button";
+  toggleBtn.setAttribute("aria-expanded", String(open));
+  toggleBtn.setAttribute("aria-controls", `detail-${w.id}`);
 
   const nameBox = el("div", "c-name");
-  nameBox.append(el("h3", "", w.name || "(ohne Name)"));
+  const h3 = el("h3");
+  h3.append(toggleBtn);
+  nameBox.append(h3);
   const wishLine = el("p", "c-wish");
   wishLine.append(el("span", "c-wish-label", "Wunsch "), el("strong", "c-wish-price", euro(w.target_price)));
   if (w.family) wishLine.append(el("span", "c-family", ` alle Varianten ${w.family}`));
@@ -290,6 +295,7 @@ export function renderCard(w, columns, best, st, acts) {
 
   head.append(nameBox, priceBox, gapBox, foot);
   const detail = el("div", "card-detail");
+  detail.id = `detail-${w.id}`;
   detail.hidden = !open;
   if (open) detail.append(renderDetail(w, columns, best));
   card.append(head, detail);
@@ -300,9 +306,9 @@ export function renderCard(w, columns, best, st, acts) {
     renderBoard();
     rowCache.get(w.id)?.rows[0].focus({ preventScroll: true });
   };
+  toggleBtn.addEventListener("click", toggle);
   head.addEventListener("click", (ev) => { if (!ev.target.closest("a, button")) toggle(); });
-  head.addEventListener("keydown", (ev) => { if (ev.target === head && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); toggle(); } });
-  return [head, card];
+  return [toggleBtn, card];
 }
 
 // Preisskala: alle Shop-Preise und der Wunschpreis auf einer Achse

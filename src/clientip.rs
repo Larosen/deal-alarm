@@ -182,9 +182,12 @@ pub fn unspecified() -> IpAddr {
     IpAddr::V6(Ipv6Addr::UNSPECIFIED)
 }
 
+/// Fehlversuche einer IP: (Anzahl, Beginn des Zeitfensters, gesperrt bis)
+type Attempts = (u32, Instant, Option<Instant>);
+
 /// Sperrt eine IP nach zu vielen fehlgeschlagenen Anmeldungen vorübergehend.
 pub struct LoginGuard {
-    attempts: Mutex<HashMap<IpAddr, (u32, Instant, Option<Instant>)>>,
+    attempts: Mutex<HashMap<IpAddr, Attempts>>,
     max_failures: u32,
     window: Duration,
     lockout: Duration,

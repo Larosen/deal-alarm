@@ -15,7 +15,7 @@
   --surface: #ffffff;
   --text: #0e1116;
   --muted: #39414c;
-  --faint: #737b86;
+  --faint: #5f6772;
   --border: #d9d6cc;
   --row-hover: #faf8f3;
   --accent: #0e1116;
@@ -25,7 +25,7 @@
   --head-bg: #0e1116;
   --head-text: #ffffff;
   --head-muted: #b9c0ca;
-  --deal: #007a45;
+  --deal: #006636;
   --deal-strong: #00a35c;
   --deal-bg: #c6f1d8;
   --near: #b84d00;
@@ -129,7 +129,9 @@ button:disabled { opacity: .5; cursor: default; }
 .card.s-near { border-top-color: var(--near-strong); }
 .card.s-none { border-top-color: var(--faint); }
 .card.s-paused { border-top-color: var(--border); }
-.card.s-paused .card-head { opacity: .6; }
+/* Pausiert: gedämpft, aber lesbar (keine Transparenz, die den Kontrast zerstört) */
+.card.s-paused .card-head { filter: grayscale(1); }
+.card.s-paused .price { color: var(--muted); }
 .card.open { grid-column: 1 / -1; }
 .card-head {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name price" "gap gap" "foot foot";
@@ -170,7 +172,7 @@ button:disabled { opacity: .5; cursor: default; }
 .c-cover.running::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--deal-strong); margin-right: 6px; vertical-align: 1px; animation: pulse 1.2s infinite alternate; }
 .buy { font: 600 14px var(--font); text-decoration: none; padding: 7px 14px; border-radius: 99px; border: 1px solid var(--text); }
 .buy:hover { background: var(--text); color: var(--surface); }
-.s-hit .buy { background: var(--deal-strong); border-color: var(--deal-strong); color: #fff; }
+.s-hit .buy { background: var(--deal-strong); border-color: var(--deal-strong); color: #06140c; }
 .s-hit .buy:hover { background: var(--deal); }
 
 /* ---------- Aufgeklappt ---------- */
@@ -378,16 +380,20 @@ input:disabled { opacity: .5; }
 .sources-head h3 .muted { font-weight: 400; font-size: 13px; margin-left: 6px; }
 .sources .hint { margin: 0; }
 #source-fields { border: 1px solid var(--border); border-radius: var(--radius); }
-details.src + details.src { border-top: 1px solid var(--border); }
-details.src > summary { display: flex; align-items: center; gap: 12px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.src-row { display: grid; grid-template-columns: auto 1fr; align-items: start; }
+.src-row + .src-row { border-top: 1px solid var(--border); }
+.src-check { margin: 14px 0 0 12px; width: 20px; height: 20px; }
+details.src { min-width: 0; }
+details.src > summary { display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer; list-style: none; }
 details.src > summary::-webkit-details-marker { display: none; }
 details.src > summary::after { content: "›"; margin-left: auto; color: var(--muted); transition: transform .15s; }
 details.src[open] > summary::after { transform: rotate(90deg); }
 details.src > summary:hover { background: var(--row-hover); }
 .src-toggle { display: flex; align-items: center; gap: 8px; flex: 0 0 9.5em; font-weight: 600; flex-direction: row; }
 .src-status { color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-details.src.off .src-name { color: var(--muted); font-weight: 500; }
-.src-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px calc(12px + 8px + 16px); }
+.src-name { flex: 0 0 8em; font-weight: 600; }
+.src-row.off .src-name { color: var(--muted); font-weight: 500; }
+.src-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px 12px; }
 @media (prefers-reduced-motion: reduce) { details.src > summary::after { transition: none; } }
 @media (max-width: 760px) {
   .src-toggle { flex-basis: auto; }
@@ -495,3 +501,7 @@ fieldset[hidden] { display: none; }
 .button-like { display: inline-flex; align-items: center; font: inherit; font-size: 15px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); text-decoration: none; cursor: pointer; }
 .file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .file-btn:focus-within { outline: 3px solid var(--wish); outline-offset: 2px; }
+
+/* Gerätename als Knopf zum Auf-/Zuklappen */
+.c-toggle { all: unset; cursor: pointer; display: inline; font: inherit; color: inherit; overflow-wrap: break-word; }
+.c-toggle:focus-visible { outline: 3px solid var(--wish); outline-offset: 3px; border-radius: 3px; }

@@ -14,15 +14,19 @@ export function buildSourceFields() {
   const host = $("#source-fields");
   host.replaceChildren();
   for (const src of SOURCES) {
-    const set = Object.assign(document.createElement("details"), { className: "src" });
+    // Zeile: Haken (prüfen ja/nein) neben einer aufklappbaren Zeile mit Name und Kurzstatus – der Haken liegt
+    // bewusst nicht in der Aufklapp-Zeile (keine Bedienelemente ineinander)
+    const set = Object.assign(document.createElement("div"), { className: "src-row" });
     set.dataset.source = src.id;
-    const summary = document.createElement("summary");
-    const toggle = Object.assign(document.createElement("label"), { className: "src-toggle" });
-    const box = Object.assign(document.createElement("input"), { type: "checkbox", title: `${src.label} prüfen` });
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", className: "src-check" });
+    box.setAttribute("aria-label", `${src.label} prüfen`);
     box.dataset.field = "enabled";
-    toggle.append(box, Object.assign(document.createElement("span"), { className: "src-name", textContent: src.label }));
-    summary.append(toggle, Object.assign(document.createElement("span"), { className: "src-status" }));
-    set.append(summary);
+    const more = Object.assign(document.createElement("details"), { className: "src" });
+    const summary = document.createElement("summary");
+    summary.append(Object.assign(document.createElement("span"), { className: "src-name", textContent: src.label }),
+      Object.assign(document.createElement("span"), { className: "src-status" }));
+    more.append(summary);
+    set.append(box, more);
     const body = Object.assign(document.createElement("div"), { className: "src-body" });
     const q = document.createElement("label");
     q.append(src.query_label + " ");
@@ -30,7 +34,7 @@ export function buildSourceFields() {
     input.dataset.field = "query";
     q.append(input);
     body.append(q);
-    set.append(body);
+    more.append(body);
     for (const opt of src.options) {
       const label = document.createElement("label");
       let el;
@@ -122,7 +126,7 @@ export function fillSourceFields(w) {
       const value = cfg && cfg.options && opt.key in cfg.options ? cfg.options[opt.key] : opt.default;
       if (opt.kind === "bool") el.checked = !!value; else el.value = value;
     }
-    set.open = false;
+    $("details", set).open = false;
   }
   editing = w;
   updateSourceSummaries();
