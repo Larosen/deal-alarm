@@ -66,6 +66,35 @@ function showLoadError(e) {
   pollTimer = setTimeout(() => load().catch(showLoadError), 15000);
 }
 
+// Herunterziehen zum Aktualisieren (in der App vom Home-Bildschirm gibt es das von Safari nicht)
+(() => {
+  const pull = $("#pull");
+  const THRESHOLD = 70;
+  let startY = null, dist = 0;
+  const reset = () => { startY = null; dist = 0; pull.style.height = "0px"; pull.classList.remove("ready"); };
+  window.addEventListener("touchstart", (e) => {
+    if (window.scrollY > 0 || document.querySelector("dialog[open]") || e.touches.length !== 1) return;
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+  window.addEventListener("touchmove", (e) => {
+    if (startY == null) return;
+    dist = Math.max(0, e.touches[0].clientY - startY);
+    if (dist <= 0 || window.scrollY > 0) return;
+    const h = Math.min(90, dist * 0.5);
+    pull.style.height = `${h}px`;
+    pull.classList.toggle("ready", dist * 0.5 >= THRESHOLD * 0.5 && dist >= THRESHOLD);
+    pull.firstElementChild.textContent = dist >= THRESHOLD ? "Loslassen zum Aktualisieren" : "Zum Aktualisieren ziehen";
+  }, { passive: true });
+  window.addEventListener("touchend", () => {
+    if (startY == null) return;
+    const go = dist >= THRESHOLD;
+    if (go) {
+      pull.firstElementChild.textContent = "Aktualisiere …";
+      load().catch(showLoadError).finally(reset);
+    } else reset();
+  });
+})();
+
 // App-Modus: Service Worker für den Offline-Stand (nur über HTTPS bzw. localhost möglich)
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("/sw.js").catch(() => { /* ohne Offline-Stand */ });

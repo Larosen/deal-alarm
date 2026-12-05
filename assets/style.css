@@ -505,3 +505,8 @@ fieldset[hidden] { display: none; }
 /* Gerätename als Knopf zum Auf-/Zuklappen */
 .c-toggle { all: unset; cursor: pointer; display: inline; font: inherit; color: inherit; overflow-wrap: break-word; }
 .c-toggle:focus-visible { outline: 3px solid var(--wish); outline-offset: 3px; border-radius: 3px; }
+
+/* Herunterziehen zum Aktualisieren */
+.pull { height: 0; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; color: var(--muted); font-size: 13px; transition: height .15s; }
+.pull span { padding-bottom: 10px; }
+.pull.ready { color: var(--text); font-weight: 600; }

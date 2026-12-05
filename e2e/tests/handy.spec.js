@@ -54,3 +54,18 @@ test("App für den Home-Bildschirm: Manifest und Icons", async ({ page, request 
   expect((await request.get("/apple-touch-icon.png")).status()).toBe(200);
   expect((await request.get("/sw.js")).headers()["content-type"]).toContain("javascript");
 });
+
+test("Handy: Herunterziehen lädt neu", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".card").first()).toBeVisible();
+  let reloads = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/api/state")) reloads++; });
+  // Wischgeste von oben nach unten
+  await page.evaluate(() => {
+    const t = (y) => new Touch({ identifier: 1, target: document.body, clientX: 100, clientY: y });
+    window.dispatchEvent(new TouchEvent("touchstart", { touches: [t(100)] }));
+    window.dispatchEvent(new TouchEvent("touchmove", { touches: [t(260)] }));
+    window.dispatchEvent(new TouchEvent("touchend", { touches: [] }));
+  });
+  await expect.poll(() => reloads).toBeGreaterThan(0);
+});
