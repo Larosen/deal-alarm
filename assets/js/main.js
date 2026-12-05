@@ -19,15 +19,19 @@ export async function load() {
     buildSourceFields();
   }
   state = await api("GET", "/api/state");
+  // Gespeicherter Stand aus dem Service Worker (Server gerade nicht erreichbar, z. B. unterwegs)
+  document.body.classList.toggle("offline", !!state.offline);
   if (state.build) {
     const b = state.build;
     $("#brand-version").textContent = `${b.version} (${b.commit})`;
     $("#brand-version").title = `Programmstand ${b.version}, Commit ${b.commit}${b.built ? `, gebaut ${b.built}` : ""}`;
   }
   render();
+  if (state.offline) $("#status").textContent = "Offline – zeige den zuletzt geladenen Stand, Preise können veraltet sein";
   if (location.hash.startsWith("#geraet=")) openFromLink(decodeURIComponent(location.hash.slice(8)));
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(load, state.scheduler.running ? 3000 : 30000);
+  // Fehler beim Nachladen (z. B. Neustart des Servers) dürfen das Aktualisieren nicht beenden
+  pollTimer = setTimeout(() => load().catch(showLoadError), state.offline ? 15000 : state.scheduler.running ? 3000 : 30000);
 }
 
 // Link aus dem Alarm (…/#geraet=<id>): Gerät aufklappen und hinscrollen, danach den Anker entfernen
@@ -47,4 +51,24 @@ $("#btn-check-all").addEventListener("click", async () => {
   try { await api("POST", "/api/check"); await load(); } catch (e) { alert(e.message); }
 });
 
-load().catch((e) => { $("#status").textContent = `Fehler: ${e.message}`; });
+// Bedienleiste unten (Handy): löst die Knöpfe im Kopf aus
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => $(`#${b.dataset.tab}`).click()));
+
+// iOS hält Timer im Hintergrund an: beim Zurückkehren in die App sofort aktualisieren
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") load().catch(showLoadError);
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted) load().catch(showLoadError); });
+
+function showLoadError(e) {
+  $("#status").textContent = navigator.onLine === false ? "Offline – keine Verbindung zum Deal-Alarm" : `Fehler: ${e.message}`;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => load().catch(showLoadError), 15000);
+}
+
+// App-Modus: Service Worker für den Offline-Stand (nur über HTTPS bzw. localhost möglich)
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch(() => { /* ohne Offline-Stand */ });
+}
+
+load().catch(showLoadError);
