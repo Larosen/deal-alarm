@@ -150,6 +150,12 @@
         <label>Zufallsabweichung ± (Minuten)<input name="jitter_minutes" inputmode="numeric"></label>
       </div>
       <div class="row">
+        <label>Nahe am Wunschpreis: zusätzlich alle (Minuten) <span class="muted">(0 = aus)</span><input name="near_interval_minutes" inputmode="numeric"></label>
+        <label>„Nahe“ heißt höchstens (% über Wunschpreis)<input name="near_wish_percent" inputmode="numeric"></label>
+      </div>
+      <label class="narrow">Schnellprüfung: alle Filialen vollständig alle (Stunden) <span class="muted">(0 = jedes Mal alle)</span><input name="full_scan_hours" inputmode="numeric"></label>
+      <p class="hint">Bei expert und Euronics haben die meisten Filialen denselben Preis. Mit der Schnellprüfung fragt der Deal-Alarm jedes Mal nur die günstigsten Filialen, neue Filialen und den Onlineshop ab; die übrigen behalten ihren letzten Preis und kommen erst nach der eingestellten Zeit wieder dran. Das spart den Großteil der Anfragen – so lässt sich ohne Drosselung deutlich öfter prüfen, z. B. alle 2 Stunden. Geräte nahe am Wunschpreis werden zusätzlich öfter geprüft, und bei jeder Prüfung kommen die Geräte zuerst dran, die dem Wunschpreis am nächsten sind.</p>
+      <div class="row">
         <label>Deine PLZ <span class="muted">(für Entfernungen: lokale expert-Angebote, Umkreis bei Euronics, Abholung)</span><input name="plz" inputmode="numeric" maxlength="5"></label>
         <label>Abholung im Umkreis (km) <span class="muted">(0 = Versand immer einrechnen)</span><input name="pickup_km" inputmode="numeric"></label>
       </div>

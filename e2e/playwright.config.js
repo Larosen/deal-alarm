@@ -10,7 +10,11 @@ module.exports = defineConfig({
   timeout: 30_000,
   workers: 1, // ein gemeinsamer Server mit Zustand
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: `http://127.0.0.1:${PORT}`, trace: "off", locale: "de-DE" },
+  use: {
+    baseURL: `http://127.0.0.1:${PORT}`, trace: "off", locale: "de-DE",
+    // Optional eigener Chromium (z. B. vorinstalliert in einer anderen Version): PW_CHROMIUM=/pfad/zu/chrome
+    ...(process.env.PW_CHROMIUM ? { launchOptions: { executablePath: process.env.PW_CHROMIUM } } : {}),
+  },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /handy\.spec\.js/ },
     { name: "handy", use: { ...devices["Pixel 7"] }, testMatch: /handy\.spec\.js/ },

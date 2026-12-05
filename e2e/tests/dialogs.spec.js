@@ -170,3 +170,21 @@ test("Quelle ganz aus: idealo verschwindet aus Tabelle und zählt nicht mehr", a
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(lg.locator(".c-cover")).toContainText("von 7 Shops");
 });
+
+test("Einstellungen: Schnellprüfung und Zusatzprüfung nahe am Wunschpreis", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await expect(dialog.locator("input[name=full_scan_hours]")).toHaveValue("12");
+  await expect(dialog.locator("input[name=near_interval_minutes]")).toHaveValue("60");
+  await dialog.locator("input[name=near_interval_minutes]").fill("5");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog.locator("#settings-error")).toContainText("mindestens 15 Minuten");
+  await dialog.locator("input[name=near_interval_minutes]").fill("30");
+  await dialog.locator("input[name=full_scan_hours]").fill("6");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("input[name=full_scan_hours]")).toHaveValue("6");
+  await expect(dialog.locator("input[name=near_interval_minutes]")).toHaveValue("30");
+});

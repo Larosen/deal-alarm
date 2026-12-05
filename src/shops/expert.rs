@@ -629,7 +629,12 @@ impl Source for Expert {
             }
         };
         let (mut state, stats) = scan::run_with(
-            &stores, state, fetch, budget, settings.expert_workers.max(1) as usize, settings.no_offer_recheck_hours.max(0) as f64, Some(progress),
+            &stores,
+            state,
+            fetch,
+            scan::ScanPolicy { budget, skip_no_offer_hours: settings.no_offer_recheck_hours.max(0) as f64, refresh_hours: settings.refresh_hours() },
+            settings.expert_workers.max(1) as usize,
+            Some(progress),
             |offer| !apply_filters(vec![offer.clone()], &cfg, user_coords).is_empty(),
         )
         .await;
@@ -642,6 +647,7 @@ impl Source for Expert {
         if webcodes.len() > 1 {
             detail.push_str(&format!(" · {} expert-Artikelnummern", webcodes.len()));
         }
+        detail = scan::quick_note(detail, &stats);
         // Günstigstes Angebot von einer anderen Variante der Modellreihe: dazuschreiben, welche
         if let Some(note) = best.and_then(|b| {
             let url = b.webcode.as_ref().and_then(|w| listings_arc_url(&listings_json, w)).or_else(|| b.url.clone()).unwrap_or_default();

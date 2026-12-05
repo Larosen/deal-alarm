@@ -119,8 +119,15 @@ Jede Filiale wird einzeln abgefragt. Damit auch strenge Rate-Limits nicht zum Pr
   bisher günstigsten Filialen (damit ein Deal auf aktuellen Daten beruht), der Rest rotiert durch
   ungeprüfte und am längsten nicht geprüfte Filialen. So sind über mehrere Zyklen alle Filialen abgedeckt.
 - **Filialen ohne das Produkt** werden erst nach einer einstellbaren Zeit (Standard 12 Stunden) wieder abgefragt –
-  bei Euronics führt gut die Hälfte der Märkte ein Gerät gar nicht. Filialen mit Angebot und der Onlineshop werden in
-  jedem Lauf geprüft. 0 = alle Filialen in jedem Lauf.
+  bei Euronics führt gut die Hälfte der Märkte ein Gerät gar nicht. 0 = alle Filialen in jedem Lauf.
+- **Schnellprüfung (Standard 12 Stunden):** Die meisten Filialen haben denselben Preis. Jeder Lauf fragt deshalb nur
+  die 15 günstigsten Filialen (und alle bis 3 % darüber), nie geprüfte Filialen und den Onlineshop ab. Die übrigen
+  behalten ihren letzten Preis und kommen erst wieder dran, wenn er älter als die eingestellte Zeit ist. Das spart den
+  Großteil der Anfragen – dadurch lässt sich ohne Drosselung viel öfter prüfen (z. B. Intervall 120 Minuten). Im
+  Detailtext steht „Schnellprüfung: X neu abgefragt, Y Preise übernommen“. 0 = jedes Mal alle Filialen.
+- **Nahe am Wunschpreis öfter:** Geräte, deren bester Preis höchstens 10 % über dem Wunschpreis liegt (oder darunter),
+  werden zusätzlich alle 60 Minuten geprüft (beides einstellbar, 0 = aus). Bei jeder Prüfung kommen die Geräte zuerst
+  dran, die dem Wunschpreis am nächsten sind.
 - **Gültigkeit:** Filialpreise, die älter als die eingestellte Zeit sind (Standard 24 h), zählen nicht
   mehr für den Dealalarm und werden in der Tabelle als „veraltet“ markiert.
 
@@ -280,6 +287,9 @@ Python-Version wird beim ersten Start automatisch ins neue Format übernommen (G
 Einstellungen bleiben erhalten; Amazon ist dort zunächst aus und lässt sich pro Gerät aktivieren).
 
 ### Oberflächen-Tests
+
+Mit einem anderen, schon installierten Chromium: `PW_CHROMIUM=/pfad/zu/chrome npx playwright test`.
+
 
 `e2e/` enthält Browser-Tests (Playwright) gegen das gebaute Programm mit Testgeräten aus `e2e/fixtures/state.json`
 (automatische Prüfung aus, keine echten Shop-Abfragen). Sie laufen auch auf GitHub.
