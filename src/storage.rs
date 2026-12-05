@@ -378,6 +378,23 @@ impl Storage {
         self.state.lock().unwrap().clone()
     }
 
+    /// Sicherung einspielen: ersetzt Geräte und Einstellungen (altes Format wird übernommen wie beim Start).
+    /// Der Zeitplan-Zustand bleibt. Liefert die Zahl der Geräte.
+    pub fn restore(&self, backup: Value) -> Result<usize, String> {
+        let restored: State = serde_json::from_value(migrate(backup)).map_err(|e| format!("Keine gültige Deal-Alarm-Sicherung ({e})"))?;
+        let mut ids = std::collections::HashSet::new();
+        if restored.watches.iter().any(|w| w.id.trim().is_empty() || !ids.insert(w.id.clone())) {
+            return Err("Die Sicherung enthält Geräte ohne oder mit doppelter ID".into());
+        }
+        let count = restored.watches.len();
+        self.with(|s| {
+            s.settings = restored.settings;
+            s.watches = restored.watches;
+        });
+        self.flush();
+        Ok(count)
+    }
+
     /// Zustand für die Oberfläche: ohne Filialpreise und Verlauf (die machen den Großteil aus und
     /// werden dort nicht gebraucht) – spart bei jeder Aktualisierung das Kopieren von mehreren MB.
     pub fn get_state_summary(&self) -> State {

@@ -161,6 +161,15 @@
       <p id="whoami" class="hint">…</p>
     </fieldset>
     <fieldset>
+      <legend>Sicherung</legend>
+      <p class="hint">Alle Geräte mit Filialpreisen und Verlauf sowie die Einstellungen als Datei. Sie enthält auch die Zugangsdaten für ntfy und Home Assistant – vertraulich aufbewahren.</p>
+      <div class="backup-actions">
+        <a class="button-like" href="/api/backup" download id="btn-backup">Sicherung herunterladen</a>
+        <label class="button-like file-btn">Sicherung einspielen …<input type="file" id="restore-file" accept="application/json,.json"></label>
+      </div>
+      <p id="restore-result" class="hint"></p>
+    </fieldset>
+    <fieldset>
       <legend>Zeitplan</legend>
       <label class="inline"><input type="checkbox" name="scheduler_enabled"> Automatisch prüfen</label>
       <div class="row">

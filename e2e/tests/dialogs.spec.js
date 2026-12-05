@@ -194,3 +194,23 @@ test("Einstellungen: Schnellprüfung und Zusatzprüfung nahe am Wunschpreis", as
   await expect(dialog.locator("input[name=full_scan_hours]")).toHaveValue("6");
   await expect(dialog.locator("input[name=near_interval_minutes]")).toHaveValue("30");
 });
+
+test("Sicherung herunterladen und wieder einspielen", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "System" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("link", { name: "Sicherung herunterladen" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^deal-alarm-sicherung-\d{4}-\d{2}-\d{2}\.json$/);
+  const file = await download.path();
+  const backup = JSON.parse(require("fs").readFileSync(file, "utf8"));
+  expect(backup.watches.length).toBeGreaterThan(0);
+  // einspielen (mit Rückfrage)
+  page.once("dialog", (d) => d.accept());
+  await dialog.locator("#restore-file").setInputFiles(file);
+  await expect(dialog.locator("#restore-result")).toHaveText(`Eingespielt ✔ – ${backup.watches.length} Geräte.`);
+  // keine Sicherung: abgelehnt
+  page.once("dialog", (d) => d.accept());
+  await dialog.locator("#restore-file").setInputFiles({ name: "kaputt.json", mimeType: "application/json", buffer: Buffer.from('{"hallo":1}') });
+  await expect(dialog.locator("#restore-result")).toContainText("Nicht eingespielt");
+});

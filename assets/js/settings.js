@@ -74,7 +74,7 @@ const TABS = [
   { label: "Prüfen", legends: ["Zeitplan"] },
   { label: "Quellen", legends: ["Quellen"] },
   { label: "Tempo & Märkte", legends: ["Abfragetempo & Filialen", "Euronics- & media@home-Märkte"] },
-  { label: "Zugriff", legends: ["Zugriff"] },
+  { label: "System", legends: ["Zugriff", "Sicherung"] },
 ];
 let activeTab = 0;
 function buildTabs() {
@@ -103,6 +103,24 @@ export function readSettings() {
   const disabled = [...document.querySelectorAll("[data-source-toggle]")].filter((b) => !b.checked).map((b) => b.dataset.sourceToggle);
   return { ...readForm(settingsForm), disabled_sources: disabled };
 }
+
+// Sicherung einspielen: ersetzt alle Geräte und Einstellungen (nach Rückfrage)
+$("#restore-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const out = $("#restore-result");
+  if (!confirm(`„${file.name}“ einspielen? Alle aktuellen Geräte und Einstellungen werden dadurch ersetzt.`)) return;
+  try {
+    const res = await fetch("/api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: await file.text() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    out.textContent = `Eingespielt ✔ – ${data.watches} Geräte.`;
+    await load();
+    fillForm(settingsForm, state.settings);
+    buildSourceToggles();
+  } catch (e) { out.textContent = `Nicht eingespielt: ${e.message}`; }
+});
 
 $("#btn-settings").addEventListener("click", () => openSettings());
 export function openSettings() {
