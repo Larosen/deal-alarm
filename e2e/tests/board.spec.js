@@ -24,7 +24,7 @@ test("gruppiert nach Dringlichkeit und zeigt besten Preis, Abstand und Kauflink"
 test("Aufklappen zeigt Preisskala, Details und bleibt nach dem Neuladen offen", async ({ page }) => {
   const row = page.locator(".card-head", { hasText: "GQ65S95HFTXZG" });
   await row.click();
-  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect(row.locator(".c-toggle")).toHaveAttribute("aria-expanded", "true");
   const detail = page.locator(".card-detail:not([hidden])");
   await expect(detail.locator(".scale .wishline")).toContainText("Wunsch 1.500,00 €");
   await expect(detail.locator(".scale .dot")).toHaveCount(4); // MediaMarkt und Saturn teilen sich einen Punkt
@@ -37,7 +37,7 @@ test("Aufklappen zeigt Preisskala, Details und bleibt nach dem Neuladen offen", 
   await page.reload();
   await expect(page.locator(".card-detail:not([hidden]) .scale")).toBeVisible();
   // per Tastatur wieder zuklappen
-  await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).focus();
+  await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).locator(".c-toggle").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".card-detail:not([hidden])")).toHaveCount(0);
 });
@@ -72,7 +72,7 @@ test("lädt nur eigene Dateien, Schriften kommen vom eigenen Server", async ({ p
 test("Link aus dem Alarm klappt das Gerät auf", async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await page.goto("/#geraet=a4");
-  const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" });
+  const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" }).locator(".c-toggle");
   await expect(row).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeFocused();
   await expect(page).toHaveURL(/\/$/);

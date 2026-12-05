@@ -73,17 +73,17 @@ test("Gerätedialog: Shops als kompakte Zeilen mit Kurzstatus", async ({ page })
   await page.locator(".card-head", { hasText: "GQ65S95HFTXZG" }).click();
   await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
   const dialog = page.locator("#watch-dialog");
-  const euronics = dialog.locator('details.src[data-source="euronics"]');
-  await expect(euronics).not.toHaveAttribute("open", "");
+  const euronics = dialog.locator('.src-row[data-source="euronics"]');
+  await expect(euronics.locator("details")).not.toHaveAttribute("open", "");
   await expect(euronics.locator(".src-status")).toContainText("zuletzt 1.679,00 €");
   // Haken setzen klappt die Zeile nicht auf, ändert aber den Status
   await euronics.getByRole("checkbox").uncheck();
-  await expect(euronics).not.toHaveAttribute("open", "");
+  await expect(euronics.locator("details")).not.toHaveAttribute("open", "");
   await expect(euronics.locator(".src-status")).toHaveText("wird nicht geprüft");
   await euronics.getByRole("checkbox").check();
   // Aufklappen zeigt die Produkt-Angabe; eigener Link erscheint im Status
-  await euronics.locator("summary").click({ position: { x: 400, y: 10 } });
-  await expect(euronics).toHaveAttribute("open", "");
+  await euronics.locator("summary").click({ position: { x: 300, y: 10 } });
+  await expect(euronics.locator("details")).toHaveAttribute("open", "");
   await euronics.locator('[data-field="query"]').fill("https://www.euronics.de/tv/samsung-gq65s95h-123");
   await expect(euronics.locator(".src-status")).toContainText("Link: euronics.de/…");
   await dialog.getByRole("button", { name: "keine" }).click();
@@ -117,7 +117,7 @@ test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft",
   await dialog.getByLabel(/Alle Varianten derselben Modellreihe/).check();
   await expect(dialog.locator("#family")).toHaveValue("OLED65G6");
   await expect(dialog.locator("#family-hint")).toContainText("OLED65G6");
-  await expect(dialog.locator('details.src[data-source="expert"] .src-status')).toContainText("alle OLED65G6-Varianten");
+  await expect(dialog.locator('.src-row[data-source="expert"] .src-status')).toContainText("alle OLED65G6-Varianten");
   // zu kurze Reihe wird abgelehnt
   await dialog.locator("#family").fill("G6");
   await dialog.getByRole("button", { name: "Speichern" }).click();
@@ -167,7 +167,7 @@ test("Quelle ganz aus: idealo verschwindet aus Tabelle und zählt nicht mehr", a
   // im Gerätedialog als „ganz aus“ gekennzeichnet
   await page.locator(".card-head", { hasText: "LG OLED65G68LW" }).click();
   await page.locator(".card-detail:not([hidden])").getByRole("button", { name: "Bearbeiten" }).click();
-  await expect(page.locator('details.src[data-source="idealo"] .src-status')).toHaveText("in den Einstellungen ganz aus");
+  await expect(page.locator('.src-row[data-source="idealo"] .src-status')).toHaveText("in den Einstellungen ganz aus");
   await page.locator("#watch-dialog").getByRole("button", { name: "Abbrechen" }).click();
   // wieder einschalten
   await page.getByRole("button", { name: "Einstellungen" }).click();
