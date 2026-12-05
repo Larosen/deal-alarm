@@ -213,6 +213,12 @@ Läuft der Deal-Alarm über **HTTPS** (z. B. hinter Pangolin oder einem anderen 
 außerdem den letzten Stand: Ist der Server unterwegs nicht erreichbar, zeigt sie die zuletzt geladenen Preise mit dem
 Hinweis „Offline“. Über eine reine Heimnetz-Adresse (`http://192.168.…`) erlauben Browser das nicht.
 
+## Sicherung
+
+Einstellungen → **System → Sicherung herunterladen** speichert alle Geräte (mit Filialpreisen und Verlauf) und die
+Einstellungen als JSON-Datei. **Sicherung einspielen** stellt diesen Stand wieder her und ersetzt dabei alle aktuellen
+Geräte und Einstellungen (mit Rückfrage). Die Datei enthält auch die Zugangsdaten für ntfy und Home Assistant.
+
 ## Benachrichtigungen einrichten
 
 Der Alarm geht an jeden eingerichteten Weg: ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald

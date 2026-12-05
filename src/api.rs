@@ -218,6 +218,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/article/resolve", get(resolve_article))
         .route("/api/article/locate", get(locate_article))
         .route("/api/whoami", get(whoami))
+        .route("/api/backup", get(backup).post(restore))
         .layer(middleware::from_fn(same_site_writes))
         .layer(middleware::from_fn_with_state(state.clone(), basic_auth))
         // äußerste Schicht: Die Besucher-IP steht allen weiteren Schichten zur Verfügung
@@ -559,6 +560,36 @@ async fn check_now(State(app): State<AppState>, request: Request) -> Result<(Sta
     let watch_id = body.get("watch_id").and_then(Value::as_str);
     app.engine.run_all(watch_id);
     Ok((StatusCode::ACCEPTED, Json(json!({"ok": true}))))
+}
+
+/// Sicherung: der vollständige Zustand (Geräte mit Filialpreisen und Verlauf, Einstellungen) als Datei.
+/// Zugangsdaten (ntfy-/HA-Token) sind enthalten – die Datei vertraulich behandeln.
+async fn backup(State(app): State<AppState>) -> Response {
+    let state = app.storage.get_state();
+    let body = serde_json::to_string_pretty(&state).unwrap_or_default();
+    let name = format!("deal-alarm-sicherung-{}.json", chrono::Local::now().format("%Y-%m-%d"));
+    (
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Sicherung einspielen (ersetzt alle Geräte und Einstellungen).
+async fn restore(State(app): State<AppState>, request: Request) -> ApiResult {
+    let bytes = axum::body::to_bytes(request.into_body(), 64 << 20).await.map_err(|e| ApiError::bad(e.to_string()))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| ApiError::bad("Die Datei ist keine JSON-Datei"))?;
+    if value.get("watches").is_none() && value.get("settings").is_none() {
+        return Err(ApiError::bad("Die Datei ist keine Deal-Alarm-Sicherung (Geräte und Einstellungen fehlen)"));
+    }
+    let count = app.storage.restore(value).map_err(ApiError::bad)?;
+    app.scheduler.reschedule();
+    crate::warn!("Sicherung eingespielt: {count} Geräte");
+    Ok(Json(json!({"ok": true, "watches": count})))
 }
 
 /// Vorschlag für die Modellreihe zu einem Gerätenamen bzw. Produkttitel (`?text=…`).
@@ -915,6 +946,32 @@ mod tests {
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&good)).await.0, 200);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some(&bad)).await.0, 401);
         assert_eq!(call(&h.app, "GET", "/api/state", None, Some("Basic !!!")).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn backup_and_restore_roundtrip() {
+        let h = harness(None);
+        call(&h.app, "POST", "/api/watches", Some(new_watch_body()), None).await;
+        call(&h.app, "PUT", "/api/settings", Some(json!({"ntfy_topic": "mein-topic", "pickup_km": 30})), None).await;
+        let response = h.app.clone().oneshot(HttpRequest::builder().uri("/api/backup").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert!(response.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().contains("deal-alarm-sicherung-"));
+        let saved: Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(saved["watches"].as_array().unwrap().len(), 1);
+        // alles löschen, dann wiederherstellen
+        let id = saved["watches"][0]["id"].as_str().unwrap().to_string();
+        call(&h.app, "DELETE", &format!("/api/watches/{id}"), None, None).await;
+        call(&h.app, "PUT", "/api/settings", Some(json!({"pickup_km": 0})), None).await;
+        let (status, res) = call(&h.app, "POST", "/api/backup", Some(saved), None).await;
+        assert_eq!((status.as_u16(), res["watches"].as_u64()), (200, Some(1)), "{res}");
+        assert_eq!(h.storage.get_watch(&id).unwrap().name, "AirPods");
+        assert_eq!(h.storage.get_settings().pickup_km, 30);
+        // Unsinn wird abgelehnt, nichts geht verloren
+        let (status, err) = call(&h.app, "POST", "/api/backup", Some(json!({"hallo": 1})), None).await;
+        assert_eq!(status, 400, "{err}");
+        let (status, _) = call(&h.app, "POST", "/api/backup", Some(json!({"watches": [{"id": "x"}, {"id": "x"}]})), None).await;
+        assert_eq!(status, 400);
+        assert_eq!(h.storage.list_watches().len(), 1);
     }
 
     #[tokio::test]
