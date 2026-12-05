@@ -217,7 +217,12 @@ pub async fn check_shop(
     }
 
     if evaluate(&watch, &mut result, previous.as_ref()) {
-        match notify_deal(client, settings, &watch, shop, label, &result).await {
+        let sent = notify_deal(client, settings, &watch, shop, label, &result).await;
+        let expired = crate::push::take_expired();
+        if storage.remove_push(&expired) > 0 {
+            crate::warn!("Push: {} abgelaufene Anmeldung(en) entfernt", expired.len());
+        }
+        match sent {
             Ok(message_id) => {
                 result.notified_at = Some(result.checked_at.clone());
                 crate::info!("{label} · {name}: Dealalarm gesendet ({:.2} €, {message_id})", result.price.unwrap_or(0.0));

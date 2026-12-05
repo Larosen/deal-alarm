@@ -1,7 +1,7 @@
 // Deal-Alarm Service Worker: macht die App auf dem Home-Bildschirm unabhängig vom Netz nutzbar.
 // Immer zuerst das Netz (aktuelle Preise); nur wenn der Server nicht erreichbar ist (z. B. unterwegs ohne
 // Heimnetz), kommt der zuletzt geladene Stand aus dem Zwischenspeicher. Läuft nur über HTTPS.
-const CACHE = "deal-alarm-v1";
+const CACHE = "deal-alarm-v2";
 const SHELL = ["/", "/static/style.css", "/static/js/main.js", "/static/js/core.js", "/static/js/board.js",
   "/static/js/watch.js", "/static/js/stores.js", "/static/js/settings.js", "/static/js/log.js"];
 
@@ -37,4 +37,30 @@ self.addEventListener("fetch", (event) => {
     }
     return hit;
   }));
+});
+
+// Web-Push vom Deal-Alarm: als Mitteilung anzeigen; Tippen öffnet das Angebot bzw. die App
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : "" }; }
+  event.waitUntil(self.registration.showNotification(data.title || "Deal-Alarm", {
+    body: data.body || "",
+    icon: "/static/icons/icon-192.png",
+    badge: "/static/icons/icon-192.png",
+    tag: data.tag || "deal-alarm",
+    data: { url: data.url || "/" },
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // Link auf die App selbst: offenes Fenster nutzen
+    if (url.startsWith(self.location.origin) || url.startsWith("/")) {
+      const win = all.find((c) => c.url.startsWith(self.location.origin));
+      if (win) { await win.focus(); return win.navigate(url); }
+    }
+    return self.clients.openWindow(url);
+  })());
 });

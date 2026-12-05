@@ -124,6 +124,12 @@
     <fieldset>
       <legend>Benachrichtigungen</legend>
       <p class="hint">Der Alarm geht an jeden eingerichteten Weg – ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald einer angenommen hat.</p>
+      <h3 class="sub">Push direkt aufs Handy</h3>
+      <p id="push-status" class="hint"></p>
+      <div class="backup-actions">
+        <button type="button" id="btn-push-on" class="hidden">Push auf diesem Gerät aktivieren</button>
+        <button type="button" id="btn-push-off" class="hidden">Dieses Gerät abmelden</button>
+      </div>
       <h3 class="sub">ntfy</h3>
       <div class="row">
         <label>Server<input name="ntfy_server" placeholder="https://ntfy.sh"></label>

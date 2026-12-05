@@ -68,6 +68,62 @@ function buildSourceToggles() {
   }));
 }
 
+// ---------- Web-Push direkt vom Deal-Alarm ----------
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function pushBlocker() {
+  if (!window.isSecureContext) return "Push braucht HTTPS. Über die Heimnetz-Adresse (http://…) erlauben Browser das nicht – den Deal-Alarm über HTTPS öffnen, z. B. über deinen Reverse-Proxy.";
+  if (isIos && !standalone) return "Auf dem iPhone geht Push nur in der App vom Home-Bildschirm: in Safari Teilen → „Zum Home-Bildschirm“, die App öffnen und hier aktivieren.";
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "Dieser Browser unterstützt kein Web-Push.";
+  return "";
+}
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  return /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || isIos ? "iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows-PC" : "Browser";
+}
+const b64ToBytes = (b64) => {
+  const s = atob((b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+async function currentSubscription() {
+  if (pushBlocker()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+export async function updatePushUi() {
+  const devices = state.settings.push_subscriptions || [];
+  const list = devices.length ? `Angemeldet: ${devices.map((d) => d.label).join(", ")}.` : "Noch kein Gerät angemeldet.";
+  const blocker = pushBlocker();
+  const sub = blocker ? null : await currentSubscription().catch(() => null);
+  $("#push-status").textContent = blocker ? `${list} ${blocker}` : sub ? `${list} Dieses Gerät bekommt Push-Nachrichten.` : `${list} Ohne ntfy oder Home Assistant: Alarme kommen direkt als Mitteilung aufs Gerät.`;
+  $("#btn-push-on").classList.toggle("hidden", !!blocker || !!sub);
+  $("#btn-push-off").classList.toggle("hidden", !sub);
+}
+$("#btn-push-on").addEventListener("click", async () => {
+  const out = $("#push-status");
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") throw new Error("Mitteilungen wurden nicht erlaubt – in den Einstellungen des Geräts für Deal-Alarm erlauben");
+    const reg = await navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready);
+    const { public_key } = await api("GET", "/api/push");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) });
+    await api("POST", "/api/push/subscribe", { ...sub.toJSON(), label: deviceLabel() });
+    await load();
+    await updatePushUi();
+  } catch (e) { out.textContent = `Push nicht aktiviert: ${e.message}`; }
+});
+$("#btn-push-off").addEventListener("click", async () => {
+  try {
+    const sub = await currentSubscription();
+    if (sub) {
+      await api("POST", "/api/push/unsubscribe", { endpoint: sub.endpoint });
+      await sub.unsubscribe();
+    }
+    await load();
+    await updatePushUi();
+  } catch (e) { $("#push-status").textContent = `Abmelden fehlgeschlagen: ${e.message}`; }
+});
+
 // Reiter: die lange Einstellungsseite in Themen aufteilen (Fieldsets nach Überschrift)
 const TABS = [
   { label: "Benachrichtigungen", legends: ["Benachrichtigungen"] },
@@ -129,6 +185,7 @@ export function openSettings() {
   buildTabs();
   showTab(activeTab);
   buildSourceToggles();
+  updatePushUi();
   $("#limiter-info").textContent = Object.entries(state.limiters || {})
     .map(([n, l]) => `${n}: aktuell ${l.rate_per_min}/min, ${l.requests} Anfragen, ${l.throttled}× gedrosselt${l.paused ? " (Pause)" : ""}`)
     .join(" · ");
