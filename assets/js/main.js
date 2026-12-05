@@ -70,29 +70,35 @@ function showLoadError(e) {
 (() => {
   const pull = $("#pull");
   const THRESHOLD = 70;
-  let startY = null, dist = 0;
-  const reset = () => { startY = null; dist = 0; pull.style.height = "0px"; pull.classList.remove("ready"); };
+  let startY = null, dist = 0, busy = false;
+  const label = (t) => { pull.firstElementChild.textContent = t; };
+  const reset = () => { startY = null; dist = 0; pull.style.height = "0px"; pull.classList.remove("ready"); label("Zum Aktualisieren ziehen"); };
   window.addEventListener("touchstart", (e) => {
-    if (window.scrollY > 0 || document.querySelector("dialog[open]") || e.touches.length !== 1) return;
+    startY = null;
+    dist = 0;
+    if (busy || window.scrollY > 0 || document.querySelector("dialog[open]") || e.touches.length !== 1) return;
     startY = e.touches[0].clientY;
   }, { passive: true });
   window.addEventListener("touchmove", (e) => {
     if (startY == null) return;
+    if (window.scrollY > 0) { reset(); return; }
     dist = Math.max(0, e.touches[0].clientY - startY);
-    if (dist <= 0 || window.scrollY > 0) return;
-    const h = Math.min(90, dist * 0.5);
-    pull.style.height = `${h}px`;
-    pull.classList.toggle("ready", dist * 0.5 >= THRESHOLD * 0.5 && dist >= THRESHOLD);
-    pull.firstElementChild.textContent = dist >= THRESHOLD ? "Loslassen zum Aktualisieren" : "Zum Aktualisieren ziehen";
+    pull.style.height = `${Math.min(90, dist * 0.5)}px`;
+    pull.classList.toggle("ready", dist >= THRESHOLD);
+    label(dist >= THRESHOLD ? "Loslassen zum Aktualisieren" : "Zum Aktualisieren ziehen");
   }, { passive: true });
   window.addEventListener("touchend", () => {
     if (startY == null) return;
     const go = dist >= THRESHOLD;
-    if (go) {
-      pull.firstElementChild.textContent = "Aktualisiere …";
-      load().catch(showLoadError).finally(reset);
-    } else reset();
+    startY = null;
+    dist = 0;
+    if (!go) { reset(); return; }
+    busy = true;
+    label("Aktualisiere …");
+    load().catch(showLoadError).finally(() => { busy = false; reset(); });
   });
+  // iOS bricht Gesten ab (Systemgeste, Anruf): Anzeige zurücksetzen
+  window.addEventListener("touchcancel", () => { if (!busy) reset(); });
 })();
 
 // App-Modus: Service Worker für den Offline-Stand (nur über HTTPS bzw. localhost möglich)

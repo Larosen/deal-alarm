@@ -606,9 +606,11 @@ async fn restore(State(app): State<AppState>, request: Request) -> ApiResult {
     Ok(Json(json!({"ok": true, "watches": count})))
 }
 
-/// Öffentlicher Schlüssel für die Push-Anmeldung im Browser.
-async fn push_info() -> ApiResult {
-    Ok(Json(json!({"public_key": crate::push::public_key()})))
+/// Öffentlicher Schlüssel für die Push-Anmeldung im Browser; mit `?endpoint=…` auch, ob dieser Browser
+/// beim Deal-Alarm angemeldet ist.
+async fn push_info(State(app): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let registered = q.get("endpoint").map(|e| app.storage.get_settings().push_subscriptions.iter().any(|p| &p.endpoint == e));
+    Ok(Json(json!({"public_key": crate::push::public_key(), "registered": registered})))
 }
 
 /// Browser für Web-Push anmelden: `{endpoint, keys: {p256dh, auth}, label}` (wie `PushSubscription.toJSON()`).
@@ -661,7 +663,7 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
     };
     // Jeder Kanal einzeln, damit ein funktionierender Weg einen kaputten nicht verdeckt
     let results = notifier::send_each(&app.client, &settings, message).await;
-    app.storage.remove_push(&crate::push::take_expired());
+    crate::checker::remove_expired_push(&app.storage);
     if results.is_empty() {
         return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Kein Benachrichtigungsweg eingerichtet – ntfy-Topic oder Home Assistant eintragen"}))).into_response());
     }
@@ -1018,6 +1020,11 @@ mod tests {
         // unvollständig oder ohne HTTPS: abgelehnt
         let (status, _) = call(&h.app, "POST", "/api/push/subscribe", Some(json!({"endpoint": "http://x", "keys": {"p256dh": "a", "auth": "b"}})), None).await;
         assert_eq!(status, 400);
+        // Browser fragt, ob er noch angemeldet ist
+        let (_, info) = call(&h.app, "GET", "/api/push?endpoint=https%3A%2F%2Fweb.push.apple.com%2Fabc", None, None).await;
+        assert_eq!(info["registered"], true);
+        let (_, info) = call(&h.app, "GET", "/api/push?endpoint=https%3A%2F%2Fanders", None, None).await;
+        assert_eq!(info["registered"], false);
         let (_, res) = call(&h.app, "POST", "/api/push/unsubscribe", Some(json!({"endpoint": "https://web.push.apple.com/abc"})), None).await;
         assert_eq!(res["removed"], 1);
         assert!(h.storage.get_settings().push_subscriptions.is_empty());

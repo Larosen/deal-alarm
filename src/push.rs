@@ -16,7 +16,39 @@ use web_push_native::{p256, Auth, WebPushBuilder};
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 fn key_file() -> std::path::PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("deal-alarm-test-push-key-{}.txt", std::process::id()));
+    }
     std::path::PathBuf::from(std::env::var("DATA_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "./data".into())).join("push-key.txt")
+}
+
+/// Wurde der Schlüssel bei diesem Start neu erzeugt? Dann gelten bestehende Anmeldungen nicht mehr.
+static CREATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn key_was_created() -> bool {
+    keypair();
+    CREATED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Schlüsseldatei sicher schreiben: nur für den Eigentümer lesbar, über eine Zwischendatei (kein halber Schlüssel
+/// nach einem Absturz).
+fn write_key(text: &str) -> std::io::Result<()> {
+    let path = key_file();
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(tmp, path)
 }
 
 /// Das VAPID-Schlüsselpaar: aus dem Datenordner oder neu erzeugt (und dort gespeichert).
@@ -31,7 +63,8 @@ fn keypair() -> &'static ES256KeyPair {
             return kp;
         }
         let kp = ES256KeyPair::generate();
-        if let Err(e) = std::fs::write(key_file(), B64.encode(kp.to_bytes())) {
+        CREATED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Err(e) = write_key(&B64.encode(kp.to_bytes())) {
             crate::warn!("Push: Schlüssel konnte nicht gespeichert werden ({e}) – Anmeldungen gelten nur bis zum Neustart");
         }
         kp
@@ -103,7 +136,8 @@ async fn send_one(client: &reqwest::Client, sub: &PushSubscription, contact: &st
         return Err(other("ungültiger Schlüssel der Anmeldung".into()));
     }
     let request = WebPushBuilder::new(endpoint, ua_public, Auth::clone_from_slice(&auth_bytes))
-        .with_valid_duration(Duration::from_secs(24 * 3600))
+        // Push-Dienste lehnen Tokens ab, die mehr als 24 h gültig sind – mit Abstand darunter bleiben
+        .with_valid_duration(Duration::from_secs(12 * 3600))
         .with_vapid(keypair(), contact)
         .build(body.as_bytes().to_vec())
         .map_err(|e| other(e.to_string()))?;
@@ -128,8 +162,6 @@ mod tests {
 
     #[test]
     fn public_key_is_uncompressed_p256() {
-        let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("DATA_DIR", dir.path());
         let key = B64.decode(public_key()).unwrap();
         assert_eq!(key.len(), 65);
         assert_eq!(key[0], 4);

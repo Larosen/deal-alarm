@@ -57,6 +57,12 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    // Neuer Push-Schlüssel (z. B. Datenordner neu): bisherige Anmeldungen passen nicht mehr dazu
+    let push_subs: Vec<String> = storage.get_settings().push_subscriptions.into_iter().map(|p| p.endpoint).collect();
+    if !push_subs.is_empty() && deal_alarm::push::key_was_created() {
+        let removed = storage.remove_push(&push_subs);
+        deal_alarm::warn!("Push: neuer Schlüssel – {removed} alte Anmeldung(en) entfernt, Push auf den Geräten bitte neu aktivieren");
+    }
     let password = env_or("UI_PASSWORD", "");
     let auth = (!password.is_empty()).then(|| (env_or("UI_USER", "admin"), password));
     let engine = Engine::new(storage.clone());

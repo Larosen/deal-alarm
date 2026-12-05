@@ -118,6 +118,14 @@ async fn notify_deal(
     .await
 }
 
+/// Abgelaufene Push-Anmeldungen (vom letzten Versand gemeldet) aus den Einstellungen entfernen.
+pub fn remove_expired_push(storage: &Storage) {
+    let removed = storage.remove_push(&crate::push::take_expired());
+    if removed > 0 {
+        crate::warn!("Push: {removed} abgelaufene Anmeldung(en) entfernt");
+    }
+}
+
 /// Nach so vielen Fehlern in Folge (über alle Geräte) gilt eine Quelle als gestört.
 pub const HEALTH_THRESHOLD: u32 = 3;
 
@@ -198,6 +206,7 @@ pub async fn check_shop(
             notifier::Message { title: &format!("Deal-Alarm: {label} gestört"), message: &message, click: None, tags: &["warning"], app_link: app_link(settings, None) },
         )
         .await;
+        remove_expired_push(storage);
         match sent {
             Ok(_) => crate::warn!("{label}: Störungsmeldung verschickt"),
             Err(e) => crate::error!("{label}: Störungsmeldung nicht verschickt – {e}"),
@@ -218,10 +227,7 @@ pub async fn check_shop(
 
     if evaluate(&watch, &mut result, previous.as_ref()) {
         let sent = notify_deal(client, settings, &watch, shop, label, &result).await;
-        let expired = crate::push::take_expired();
-        if storage.remove_push(&expired) > 0 {
-            crate::warn!("Push: {} abgelaufene Anmeldung(en) entfernt", expired.len());
-        }
+        remove_expired_push(storage);
         match sent {
             Ok(message_id) => {
                 result.notified_at = Some(result.checked_at.clone());

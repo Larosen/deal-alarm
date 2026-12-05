@@ -55,11 +55,16 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil((async () => {
-    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    // Link auf die App selbst: offenes Fenster nutzen
+    // Link auf die App selbst: ein offenes, vom Service Worker gesteuertes Fenster nutzen
     if (url.startsWith(self.location.origin) || url.startsWith("/")) {
+      const all = await self.clients.matchAll({ type: "window" });
       const win = all.find((c) => c.url.startsWith(self.location.origin));
-      if (win) { await win.focus(); return win.navigate(url); }
+      if (win) {
+        try {
+          await win.focus();
+          if (await win.navigate(url)) return;
+        } catch { /* nicht navigierbar: neues Fenster */ }
+      }
     }
     return self.clients.openWindow(url);
   })());
