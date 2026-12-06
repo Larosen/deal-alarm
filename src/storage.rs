@@ -106,8 +106,14 @@ impl Settings {
         if self.full_scan_hours <= 0 {
             return 0.0;
         }
+        // Ein Preis wird erst beim nächsten Lauf nach Ablauf erneuert – also bis zu ein Intervall (plus
+        // Zufallsabweichung) später. So viel Puffer bleibt bis zum Höchstalter, sonst würden Preise „veraltet“.
         let max_age = self.price_max_age_hours.max(1) as f64;
-        (self.full_scan_hours as f64).min(max_age * 0.9)
+        let lag = (self.interval_minutes.max(15) + self.jitter_minutes.max(0)) as f64 / 60.0;
+        let limit = (max_age * 0.9 - lag).max(0.0);
+        let hours = (self.full_scan_hours as f64).min(limit);
+        // unter einer Stunde lohnt die Schnellprüfung nicht: dann jedes Mal alle Filialen
+        if hours < 1.0 { 0.0 } else { hours }
     }
 }
 

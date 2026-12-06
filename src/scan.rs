@@ -83,8 +83,14 @@ pub fn plan_with<S: Scannable>(stores: &[S], state: &StoreState, budget: Option<
 }
 
 /// Filialen, deren letzter Preis zu den günstigsten gehört (werden bei der Schnellprüfung immer geprüft).
-fn hot_stores(state: &StoreState) -> HashSet<String> {
-    let mut known: Vec<(&String, f64)> = state.stores.iter().filter_map(|(id, e)| e.offer.as_ref().map(|o| (id, o.total_price))).collect();
+/// Gezählt werden nur Angebote, die `accept` erfüllen (Filter des Geräts) – sonst könnten weit entfernte oder
+/// ausgefilterte Filialen die wirklich zählende günstigste verdrängen.
+fn hot_stores(state: &StoreState, accept: &dyn Fn(&Offer) -> bool) -> HashSet<String> {
+    let mut known: Vec<(&String, f64)> = state
+        .stores
+        .iter()
+        .filter_map(|(id, e)| e.offer.as_ref().filter(|o| accept(o)).map(|o| (id, o.total_price)))
+        .collect();
     known.sort_by(|a, b| a.1.total_cmp(&b.1));
     let Some(min) = known.first().map(|k| k.1) else { return HashSet::new() };
     known
@@ -105,8 +111,14 @@ pub fn quick_note(detail: String, stats: &Stats) -> String {
 
 /// Reihenfolge mit allen Regeln aus [`ScanPolicy`].
 pub fn plan_policy<S: Scannable>(stores: &[S], state: &StoreState, policy: ScanPolicy) -> Vec<usize> {
+    plan_policy_with(stores, state, policy, &|_| true)
+}
+
+/// Wie [`plan_policy`]; die günstigsten Filialen der Schnellprüfung werden nur unter den Angeboten bestimmt,
+/// die `accept` erfüllen.
+pub fn plan_policy_with<S: Scannable>(stores: &[S], state: &StoreState, policy: ScanPolicy, accept: &dyn Fn(&Offer) -> bool) -> Vec<usize> {
     let ScanPolicy { budget, skip_no_offer_hours, refresh_hours } = policy;
-    let hot = if refresh_hours > 0.0 { hot_stores(state) } else { HashSet::new() };
+    let hot = if refresh_hours > 0.0 { hot_stores(state, accept) } else { HashSet::new() };
     let skip = |store: &S, entry: &StoreEntry| {
         if store.always_check() {
             return false;
@@ -195,10 +207,22 @@ where
 {
     let ids: HashSet<&str> = stores.iter().map(|s| s.id()).collect();
     state.stores.retain(|id, _| ids.contains(id.as_str()));
-    let queue = plan_policy(stores, &state, policy);
+    let queue = plan_policy_with(stores, &state, policy, &|o: &Offer| {
+        let candidate = o.clone();
+        accept(&candidate)
+    });
     // Filialen mit Preis, die diesmal nicht abgefragt werden (Schnellprüfung bzw. Budget)
     let planned: HashSet<&str> = queue.iter().map(|i| stores[*i].id()).collect();
-    let reused = state.stores.iter().filter(|(id, e)| e.offer.is_some() && !planned.contains(id.as_str())).count();
+    // nur Preise, die die Schnellprüfung bewusst übernimmt (frisch genug), nicht durch ein Budget ausgelassene
+    let reused = if policy.refresh_hours > 0.0 {
+        state
+            .stores
+            .iter()
+            .filter(|(id, e)| e.offer.is_some() && !planned.contains(id.as_str()) && age_hours(&e.checked) < policy.refresh_hours)
+            .count()
+    } else {
+        0
+    };
     let mut stats = Stats { planned: queue.len(), reused, ..Default::default() };
     let mut best: Option<Offer> = None;
 
@@ -387,6 +411,14 @@ mod tests {
             close.stores.insert(format!("s{i}"), entry(Some(1000.0 + i as f64), &now));
         }
         assert_eq!(plan_policy(&shops(20), &close, policy).len(), 20);
+
+        // Ausgefilterte Angebote zählen nicht zu den günstigsten: s20..s29 (teurer) bestehen den Filter,
+        // die 15 günstigsten nicht – dann sind die günstigsten *passenden* jedes Mal dabei
+        let accept = |o: &Offer| o.total_price >= 1200.0;
+        let plan = names(&stores, &plan_policy_with(&stores, &state, policy, &accept));
+        for i in 20..30 {
+            assert!(plan.contains(&format!("s{i}")), "s{i} fehlt: {plan:?}");
+        }
     }
 
     #[tokio::test]

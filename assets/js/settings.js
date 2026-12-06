@@ -90,11 +90,30 @@ async function currentSubscription() {
   const reg = await navigator.serviceWorker.getRegistration();
   return reg ? reg.pushManager.getSubscription() : null;
 }
+// Der Browser hat eine Anmeldung, der Server kennt sie aber nicht (mehr): still neu anmelden,
+// sonst stimmt die Anzeige nicht und es kommen keine Nachrichten an
+async function ensureRegistered(sub) {
+  try {
+    const info = await api("GET", `/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`);
+    if (info.registered) return sub;
+    const key = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+    const serverKey = b64ToBytes(info.public_key);
+    if (key && (key.length !== serverKey.length || key.some((b, i) => b !== serverKey[i]))) {
+      await sub.unsubscribe(); // mit altem Server-Schlüssel angemeldet: gilt nicht mehr
+      return null;
+    }
+    await api("POST", "/api/push/subscribe", { ...sub.toJSON(), label: deviceLabel() });
+    await load();
+    return sub;
+  } catch { return sub; }
+}
+
 export async function updatePushUi() {
+  const blocker = pushBlocker();
+  let sub = blocker ? null : await currentSubscription().catch(() => null);
+  if (sub) sub = await ensureRegistered(sub);
   const devices = state.settings.push_subscriptions || [];
   const list = devices.length ? `Angemeldet: ${devices.map((d) => d.label).join(", ")}.` : "Noch kein Gerät angemeldet.";
-  const blocker = pushBlocker();
-  const sub = blocker ? null : await currentSubscription().catch(() => null);
   $("#push-status").textContent = blocker ? `${list} ${blocker}` : sub ? `${list} Dieses Gerät bekommt Push-Nachrichten.` : `${list} Ohne ntfy oder Home Assistant: Alarme kommen direkt als Mitteilung aufs Gerät.`;
   $("#btn-push-on").classList.toggle("hidden", !!blocker || !!sub);
   $("#btn-push-off").classList.toggle("hidden", !sub);
@@ -106,6 +125,9 @@ $("#btn-push-on").addEventListener("click", async () => {
     if (permission !== "granted") throw new Error("Mitteilungen wurden nicht erlaubt – in den Einstellungen des Geräts für Deal-Alarm erlauben");
     const reg = await navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready);
     const { public_key } = await api("GET", "/api/push");
+    // Eine alte Anmeldung mit anderem Server-Schlüssel blockiert sonst das neue Anmelden
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) });
     await api("POST", "/api/push/subscribe", { ...sub.toJSON(), label: deviceLabel() });
     await load();
