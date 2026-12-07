@@ -22,7 +22,7 @@ scraper = "0.29"
 uuid = { version = "1", features = ["v4"] }
 urlencoding = "2"
 html-escape = "0.3"
-web-push-native = "0.5"
+web-push-native = "0.6"
 http = "1"
 
 [dev-dependencies]
