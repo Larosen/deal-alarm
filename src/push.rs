@@ -132,10 +132,8 @@ async fn send_one(client: &reqwest::Client, sub: &PushSubscription, contact: &st
         .and_then(|b| p256::PublicKey::from_sec1_bytes(&b).ok())
         .ok_or_else(|| other("ungültiger Schlüssel der Anmeldung".into()))?;
     let auth_bytes = B64.decode(sub.auth.trim()).map_err(|_| other("ungültiger Schlüssel der Anmeldung".into()))?;
-    if auth_bytes.len() != 16 {
-        return Err(other("ungültiger Schlüssel der Anmeldung".into()));
-    }
-    let request = WebPushBuilder::new(endpoint, ua_public, Auth::clone_from_slice(&auth_bytes))
+    let ua_auth = Auth::try_from(auth_bytes.as_slice()).map_err(|_| other("ungültiger Schlüssel der Anmeldung".into()))?;
+    let request = WebPushBuilder::new(endpoint, ua_public, ua_auth)
         // Push-Dienste lehnen Tokens ab, die mehr als 24 h gültig sind – mit Abstand darunter bleiben
         .with_valid_duration(Duration::from_secs(12 * 3600))
         .with_vapid(keypair(), contact)
@@ -185,9 +183,9 @@ mod tests {
             .route("/gone", post(|| async { axum::http::StatusCode::GONE }));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         // Schlüssel eines „Browsers“
-        let ua = p256::SecretKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
-        let p256dh = B64.encode(ua.public_key().to_encoded_point(false).as_bytes());
+        let ua = p256::SecretKey::from_slice(&[0x42; 32]).unwrap();
+        use p256::elliptic_curve::sec1::ToSec1Point;
+        let p256dh = B64.encode(ua.public_key().to_sec1_point(false).as_bytes());
         let auth = B64.encode([7u8; 16]);
         let sub = |path: &str| PushSubscription { endpoint: format!("{base}{path}"), p256dh: p256dh.clone(), auth: auth.clone(), ..Default::default() };
         let payload = Payload { title: "T", body: "B", url: Some("https://x"), tag: "t" };

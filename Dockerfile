@@ -31,7 +31,9 @@ ENV DATA_DIR=/data \
 
 # Zeitzonendaten (sonst greift TZ nicht) und Stammzertifikate: reqwest prüft HTTPS-Verbindungen
 # gegen die Zertifikate des Systems, ohne ca-certificates schlüge jede Shop-Abfrage fehl
+# apt-get upgrade: Debian-Sicherheitsupdates, die das Basis-Image noch nicht enthält (der wöchentliche Neubau holt sie)
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends tzdata ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

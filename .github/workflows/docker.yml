@@ -5,6 +5,10 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+  # wöchentlicher Neubau von latest: frische Debian-Sicherheitsupdates auch ohne Code-Änderung
+  schedule:
+    - cron: "29 4 * * 1"
 
 permissions:
   contents: read
@@ -45,3 +49,5 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # der Neubau soll die Pakete frisch holen, nicht aus dem Cache
+          no-cache: ${{ github.event_name == 'schedule' }}
