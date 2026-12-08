@@ -259,7 +259,8 @@ fn number_of(value: &Value) -> Result<f64, ()> {
             } else {
                 s
             };
-            normalized.parse().map_err(|_| ())
+            // „NaN“, „inf“ und Überläufe wie „1e400“ sind keine Preise (gespeichert würden sie zu null)
+            normalized.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(())
         }
         Value::Bool(b) => Ok(*b as u8 as f64),
         Value::Null => Ok(0.0),
@@ -931,6 +932,25 @@ mod tests {
         let (_, deleted) = call(&h.app, "DELETE", &format!("/api/watches/{id}"), None, None).await;
         assert_eq!(deleted["ok"], true);
         assert!(h.storage.list_watches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn non_finite_wish_price_is_rejected_and_state_reloads() {
+        // Rust liest „NaN“, „inf“ und „1e400“ als Zahl – gespeichert würde daraus null, und der nächste Start schlüge fehl
+        for input in ["NaN", "nan", "inf", "-inf", "Infinity", "1e400"] {
+            assert_eq!(number_of(&json!(input)), Err(()), "{input}");
+        }
+        let h = harness(None);
+        let (status, err) = call(&h.app, "POST", "/api/watches", Some(json!({"name": "Fernseher X1000", "target_price": "NaN"})), None).await;
+        assert_eq!(status, 400);
+        assert!(err["error"].as_str().unwrap().contains("Wunschpreis"));
+        let (_, watch) = call(&h.app, "POST", "/api/watches", Some(new_watch_body()), None).await;
+        let id = watch["id"].as_str().unwrap();
+        let (status, _) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"target_price": "inf"})), None).await;
+        assert_eq!(status, 400);
+        assert_eq!(h.storage.get_watch(id).unwrap().target_price, 199.0);
+        h.storage.flush();
+        assert!(Storage::open(h._dir.path()).is_ok(), "gespeicherter Zustand lässt sich wieder laden");
     }
 
     #[tokio::test]
