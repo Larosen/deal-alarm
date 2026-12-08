@@ -182,6 +182,15 @@ pub fn unspecified() -> IpAddr {
     IpAddr::V6(Ipv6Addr::UNSPECIFIED)
 }
 
+/// Wofür Fehlversuche gezählt werden: IPv4-Adresse bzw. das /64-Netz einer IPv6-Adresse – ein Anschluss bekommt
+/// ein ganzes /64 und könnte sonst für jeden Versuch eine neue Adresse nehmen.
+fn guard_key(ip: IpAddr) -> IpAddr {
+    match normalize(ip) {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u64::MAX as u128))),
+        v4 => v4,
+    }
+}
+
 /// Fehlversuche einer IP: (Anzahl, Beginn des Zeitfensters, gesperrt bis)
 type Attempts = (u32, Instant, Option<Instant>);
 
@@ -210,6 +219,7 @@ impl LoginGuard {
     }
 
     pub fn check(&self, ip: IpAddr) -> LoginCheck {
+        let ip = guard_key(ip);
         let mut attempts = self.attempts.lock().unwrap();
         if let Some((_, _, Some(until))) = attempts.get(&ip) {
             let now = Instant::now();
@@ -223,6 +233,7 @@ impl LoginGuard {
 
     /// Fehlversuch zählen. Liefert true, wenn die IP dadurch gesperrt wurde.
     pub fn failed(&self, ip: IpAddr) -> bool {
+        let ip = guard_key(ip);
         let mut attempts = self.attempts.lock().unwrap();
         let now = Instant::now();
         // Alte Einträge aufräumen, damit die Liste nicht wächst
@@ -237,7 +248,7 @@ impl LoginGuard {
     }
 
     pub fn succeeded(&self, ip: IpAddr) {
-        self.attempts.lock().unwrap().remove(&ip);
+        self.attempts.lock().unwrap().remove(&guard_key(ip));
     }
 }
 
@@ -317,5 +328,18 @@ mod tests {
         assert!(matches!(guard.check(ip("198.51.100.8")), LoginCheck::Allowed));
         guard.succeeded(a);
         assert!(matches!(guard.check(a), LoginCheck::Allowed));
+    }
+
+    #[test]
+    fn login_guard_counts_an_ipv6_network_not_each_address() {
+        // Ein Anschluss bekommt ein ganzes /64-Netz: neue Adresse je Versuch darf die Sperre nicht umgehen
+        let guard = LoginGuard::new(3, Duration::from_secs(60), Duration::from_secs(60));
+        assert!(!guard.failed(ip("2001:db8:1:2::1")) && !guard.failed(ip("2001:db8:1:2::2")));
+        assert!(guard.failed(ip("2001:db8:1:2:ffff::3")));
+        assert!(matches!(guard.check(ip("2001:db8:1:2::abcd")), LoginCheck::Locked(_)));
+        // anderes /64-Netz ist nicht betroffen
+        assert!(matches!(guard.check(ip("2001:db8:1:3::1")), LoginCheck::Allowed));
+        guard.succeeded(ip("2001:db8:1:2::1"));
+        assert!(matches!(guard.check(ip("2001:db8:1:2::abcd")), LoginCheck::Allowed));
     }
 }
