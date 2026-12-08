@@ -455,7 +455,6 @@ pub fn wish_gap(watch: &Watch, settings: &Settings) -> Option<f64> {
     if watch.target_price <= 0.0 {
         return None;
     }
-    let max_age = settings.price_max_age_hours.max(1) as f64;
     let best = watch
         .results
         .iter()
