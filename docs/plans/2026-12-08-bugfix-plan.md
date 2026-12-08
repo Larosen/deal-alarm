@@ -70,3 +70,16 @@
 - [ ] Step 3: implement filter.
 - [ ] Step 4: run, PASS.
 - [ ] Step 5: commit.
+
+## Outcome
+
+| # | Commit | Test |
+|---|--------|------|
+| 1 | de010ff | `api::tests::non_finite_wish_price_is_rejected_and_state_reloads` |
+| 2 | 1049477 | `checker::tests::huge_intervals_do_not_overflow_the_timer` |
+| 3 | 39bc475 | `checker::tests::deal_text_ignores_disabled_and_stale_shops` |
+| S1 (security audit) | e7dd480 | `clientip::tests::login_guard_counts_an_ipv6_network_not_each_address` |
+
+Final verification: `cargo test --locked` 130 passed; `cargo build --locked` ok; `cargo clippy --all-targets`
+no warnings; e2e 33 passed. #1 and #2 re-checked against the rebuilt binary (NaN → HTTP 400, restart works;
+no scheduler panic with `interval_minutes: 1e30`).
