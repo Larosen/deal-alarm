@@ -29,7 +29,8 @@ export async function showWhoami() {
 export function sourceHealth(id) {
   const results = state.watches.filter((w) => w.enabled && ((w.sources || {})[id] || {}).enabled).map((w) => (w.results || {})[id]).filter(Boolean);
   // „nicht gefunden“ oder eine Händler-Variante ist kein Problem des Shops, sondern des Geräts
-  const kind = (r) => (!r.error ? "ok" : ["gesperrt", "Fehler"].includes(shortError(r.error)) ? "failed" : "missing");
+  // Stundenlimit (Vereinbarung mit idealo) ist gewollt und keine Störung
+  const kind = (r) => (!r.error || shortError(r.error) === "Stundenlimit" ? "ok" : ["gesperrt", "Fehler"].includes(shortError(r.error)) ? "failed" : "missing");
   const ok = results.filter((r) => kind(r) === "ok");
   const failed = results.filter((r) => kind(r) === "failed");
   const missing = results.filter((r) => kind(r) === "missing");
@@ -55,9 +56,10 @@ function buildSourceToggles() {
     box.dataset.sourceToggle = s.id;
     label.append(box, ` ${s.label}`);
     const h = sourceHealth(s.id);
+    const quota = s.id === "idealo" && state.idealo_quota ? ` · ${state.idealo_quota.used} von ${state.idealo_quota.max} Anfragen in der letzten Stunde` : "";
     const info = Object.assign(document.createElement("span"), {
       className: `source-health ${h.failed ? (h.ok + h.missing ? "some" : "bad") : h.total ? "good" : ""}`,
-      textContent: off.has(s.id) ? "ganz aus" : healthText(h),
+      textContent: off.has(s.id) ? "ganz aus" : healthText(h) + quota,
       title: h.error,
     });
     row.append(label, info);

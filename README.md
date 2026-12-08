@@ -61,7 +61,7 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - **idealo** (Preisvergleich): günstigstes Angebot über alle Händler (Gesamtpreis inkl. Versand), Tabelle „Alle
   Angebote“ mit allen Händlern, Tiefstpreis der letzten 3 Monate aus dem Preisverlauf; idealo-URL oder automatisch
   über EAN/Gerätename. Zwischen zwei Geräten liegt ein einstellbarer Abstand (Standard 30 Minuten, also bis zu
-  48 Geräte am Tag). Lehnt idealo ab (HTTP 403), pausiert der Deal-Alarm idealo für 3 Stunden, statt die Sperre
+  48 Geräte am Tag). **Harte Grenze nach Vereinbarung mit idealo: höchstens 30 Anfragen pro Stunde** – über alle Wege (Prüfung, Suche beim Anlegen, Zuordnen), unabhängig von den Einstellungen, ohne automatische Wiederholung und auch über Neustarts hinweg (`idealo-requests.json` im Datenordner). Ist das Kontingent erschöpft, steht bei idealo „Stundenlimit“ mit der Uhrzeit der nächsten möglichen Anfrage; der Verbrauch steht unter Einstellungen → Quellen. Lehnt idealo ab (HTTP 403), pausiert der Deal-Alarm idealo für 3 Stunden, statt die Sperre
   mit weiteren Anfragen zu verlängern; lehnt idealo direkt danach wieder ab, verdoppelt sich die Pause (bis zu
   24 Stunden). Die Pause ist im Datenordner gemerkt (`idealo-pause.json`) und gilt auch nach einem Neustart oder
   Update. Status, Größe und Titel der Antwort stehen im Protokoll. Lehnt idealo dauerhaft ab, idealo unter Einstellungen → **Quellen** ganz

@@ -426,6 +426,8 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
         .map(|p| json!({"label": p.label_or_host(), "created": p.created}))
         .collect::<Vec<_>>());
     data["scheduler"]["running"] = json!(app.engine.is_running());
+    // Vereinbarung mit idealo: Verbrauch des Stundenkontingents
+    data["idealo_quota"] = json!({"used": shops::idealo::requests_last_hour(shops::idealo::BASE), "max": shops::idealo::MAX_REQUESTS_PER_HOUR});
     data["build"] = crate::util::build_info();
     data["activity"] = app.engine.status();
     data["limiters"] = json!(ratelimit::snapshots());
