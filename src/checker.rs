@@ -478,6 +478,10 @@ fn sort_by_gap(watches: &mut [Watch], settings: &Settings) {
     });
 }
 
+/// Längster Abstand zwischen zwei Läufen (ein Jahr). Größere Werte aus den Einstellungen ließen den Zeitgeber
+/// überlaufen (`Duration::from_secs_f64` bricht ab) und der Zeitplan liefe nie wieder.
+const MAX_INTERVAL_MINUTES: i64 = 366 * 24 * 60;
+
 /// Startet die Prüfung zyklisch (Standard: alle 120 Minuten ± Zufallsanteil) und prüft Geräte nahe am
 /// Wunschpreis zusätzlich öfter.
 pub struct Scheduler {
@@ -495,7 +499,7 @@ impl Scheduler {
     }
 
     pub fn next_delay(settings: &Settings) -> f64 {
-        let interval = (settings.interval_minutes as f64).max(15.0);
+        let interval = (settings.interval_minutes.min(MAX_INTERVAL_MINUTES) as f64).max(15.0);
         let jitter = (settings.jitter_minutes as f64).max(0.0).min(interval / 2.0);
         let offset = if jitter > 0.0 { rand::rng().random_range(-jitter..=jitter) } else { 0.0 };
         (interval + offset) * 60.0
@@ -515,7 +519,7 @@ impl Scheduler {
     /// Nächster Termin der Zusatzprüfung (Geräte nahe am Wunschpreis), `None` = aus.
     fn near_deadline(storage: &Storage, base: f64) -> Option<f64> {
         let settings = storage.get_settings();
-        (settings.near_interval_minutes > 0).then(|| base + (settings.near_interval_minutes.max(15) as f64) * 60.0)
+        (settings.near_interval_minutes > 0).then(|| base + (settings.near_interval_minutes.clamp(15, MAX_INTERVAL_MINUTES) as f64) * 60.0)
     }
 
     pub fn start(self: &Arc<Self>, engine: Arc<Engine>, storage: Arc<Storage>) {
@@ -688,6 +692,21 @@ mod tests {
             let d = Scheduler::next_delay(&settings) / 60.0;
             assert!((60.0..=180.0).contains(&d), "{d}");
         }
+    }
+
+    #[test]
+    fn huge_intervals_do_not_overflow_the_timer() {
+        // „1e30“ in den Einstellungen wird zu i64::MAX – der Zeitplan darf daran nicht abstürzen
+        let settings = Settings { interval_minutes: i64::MAX, jitter_minutes: i64::MAX, near_interval_minutes: i64::MAX, ..Default::default() };
+        assert!(Duration::try_from_secs_f64(Scheduler::next_delay(&settings)).is_ok());
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.set_settings(settings);
+        let near = Scheduler::near_deadline(&storage, 0.0).unwrap();
+        assert!(Duration::try_from_secs_f64(near).is_ok());
+        let deadline = Scheduler::set_deadline(&storage, 0.0);
+        assert!(Duration::try_from_secs_f64(deadline).is_ok());
+        assert!(!storage.get_scheduler().next_run.unwrap().is_empty(), "nächster Lauf bleibt lesbar");
     }
 
     /// Eine Quelle, die nach Belieben antwortet (nur für Tests).
