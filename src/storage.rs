@@ -113,7 +113,7 @@ impl Settings {
         // Ein Preis wird erst beim nächsten Lauf nach Ablauf erneuert – also bis zu ein Intervall (plus
         // Zufallsabweichung) später. So viel Puffer bleibt bis zum Höchstalter, sonst würden Preise „veraltet“.
         let max_age = self.price_max_age_hours.max(1) as f64;
-        let lag = (self.interval_minutes.max(15) + self.jitter_minutes.max(0)) as f64 / 60.0;
+        let lag = (self.interval_minutes.clamp(15, MAX_INTERVAL_MINUTES) + self.jitter_minutes.clamp(0, MAX_INTERVAL_MINUTES)) as f64 / 60.0;
         let limit = (max_age * 0.9 - lag).max(0.0);
         let hours = (self.full_scan_hours as f64).min(limit);
         // unter einer Stunde lohnt die Schnellprüfung nicht: dann jedes Mal alle Filialen
@@ -579,6 +579,13 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
         assert!(text.contains("\"A\"") && !text.contains("\n  "), "kompakt gespeichert");
         assert_eq!(Storage::open(dir.path()).unwrap().list_watches().len(), 1);
+    }
+
+    #[test]
+    fn refresh_hours_survive_huge_interval_and_jitter() {
+        let settings = Settings { interval_minutes: i64::MAX, jitter_minutes: i64::MAX, price_max_age_hours: i64::MAX, ..Default::default() };
+        let hours = std::panic::catch_unwind(|| settings.refresh_hours()).expect("kein Überlauf");
+        assert!(hours.is_finite() && hours >= 0.0, "{hours}");
     }
 
     #[test]
