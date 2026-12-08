@@ -55,7 +55,19 @@ pub struct StoreEntry {
     pub name: String,
     pub checked: String,
     pub coordinates: Option<Coords>,
+    #[serde(deserialize_with = "offer_or_none")]
     pub offer: Option<Offer>,
+}
+
+/// Angebot aus der Datei; eines ohne Preis (null) gilt als „kein Angebot“ statt den Start zu verhindern – ein
+/// Preis 0 würde sonst als günstigstes Angebot einen Alarm auslösen.
+fn offer_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Offer>, D::Error> {
+    match Option::<Value>::deserialize(d)? {
+        Some(v) if !v.is_null() && !["price", "total_price"].iter().any(|k| v.get(k).is_some_and(Value::is_null)) => {
+            serde_json::from_value(v).map(Some).map_err(serde::de::Error::custom)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Gemerkte Preise je Filiale plus Metadaten des Scans (z. B. Webcodes, Produktpfad).
@@ -127,6 +139,7 @@ impl ShopResult {
 pub struct HistoryEntry {
     pub time: String,
     pub shop: String,
+    #[serde(deserialize_with = "crate::util::f64_or_zero")]
     pub price: f64,
 }
 
