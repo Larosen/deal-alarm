@@ -4,7 +4,7 @@ use crate::activity::{self, ScanReporter};
 use crate::model::{CheckError, HistoryEntry, ShopResult, StoreState};
 use crate::notifier;
 use crate::shops::{self, Source};
-use crate::storage::{Settings, Storage, Watch};
+use crate::storage::{Settings, Storage, Watch, MAX_INTERVAL_MINUTES};
 use crate::util::{format_price, now_iso};
 use rand::RngExt;
 use serde_json::{json, Value};
@@ -481,10 +481,6 @@ fn sort_by_gap(watches: &mut [Watch], settings: &Settings) {
         (None, None) => std::cmp::Ordering::Equal,
     });
 }
-
-/// Längster Abstand zwischen zwei Läufen (ein Jahr). Größere Werte aus den Einstellungen ließen den Zeitgeber
-/// überlaufen (`Duration::from_secs_f64` bricht ab) und der Zeitplan liefe nie wieder.
-const MAX_INTERVAL_MINUTES: i64 = 366 * 24 * 60;
 
 /// Startet die Prüfung zyklisch (Standard: alle 120 Minuten ± Zufallsanteil) und prüft Geräte nahe am
 /// Wunschpreis zusätzlich öfter.

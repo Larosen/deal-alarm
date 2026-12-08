@@ -13,6 +13,10 @@ use std::sync::Mutex;
 
 pub const HISTORY_LIMIT: usize = 100;
 
+/// Längster Abstand zwischen zwei Läufen bzw. Abfragen (ein Jahr). Größere Werte aus den Einstellungen ließen
+/// Zeitgeber und Zeitrechnung überlaufen (Absturz des Zeitplans bzw. der idealo-Warteschlange).
+pub const MAX_INTERVAL_MINUTES: i64 = 366 * 24 * 60;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
