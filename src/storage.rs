@@ -13,6 +13,10 @@ use std::sync::Mutex;
 
 pub const HISTORY_LIMIT: usize = 100;
 
+/// Längster Abstand zwischen zwei Läufen bzw. Abfragen (ein Jahr). Größere Werte aus den Einstellungen ließen
+/// Zeitgeber und Zeitrechnung überlaufen (Absturz des Zeitplans bzw. der idealo-Warteschlange).
+pub const MAX_INTERVAL_MINUTES: i64 = 366 * 24 * 60;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -95,6 +99,30 @@ impl PushSubscription {
 }
 
 impl Settings {
+    /// Obergrenzen für Abstände und Zeiten (ein Jahr): größere Werte sind Tippfehler und ließen Zeitgeber und
+    /// Zeitrechnung überlaufen. Fehlertext für die Oberfläche.
+    pub fn check_limits(&self) -> Result<(), String> {
+        let max_hours = MAX_INTERVAL_MINUTES / 60;
+        let minutes = [
+            ("Intervall", self.interval_minutes),
+            ("Zufallsabweichung", self.jitter_minutes),
+            ("Zusatzprüfung nahe am Wunschpreis", self.near_interval_minutes),
+            ("idealo-Abstand", self.idealo_interval_minutes),
+        ];
+        if let Some((name, _)) = minutes.iter().find(|(_, v)| *v > MAX_INTERVAL_MINUTES) {
+            return Err(format!("{name}: höchstens {MAX_INTERVAL_MINUTES} Minuten (ein Jahr)"));
+        }
+        let hours = [
+            ("Schnellprüfung", self.full_scan_hours),
+            ("Filialen ohne Angebot", self.no_offer_recheck_hours),
+            ("Gültigkeit der Filialpreise", self.price_max_age_hours),
+        ];
+        if let Some((name, _)) = hours.iter().find(|(_, v)| *v > max_hours) {
+            return Err(format!("{name}: höchstens {max_hours} Stunden (ein Jahr)"));
+        }
+        Ok(())
+    }
+
     /// Ist die Quelle insgesamt eingeschaltet (nicht unter „ganz aus“)?
     pub fn source_on(&self, id: &str) -> bool {
         !self.disabled_sources.iter().any(|s| s == id)
@@ -109,7 +137,7 @@ impl Settings {
         // Ein Preis wird erst beim nächsten Lauf nach Ablauf erneuert – also bis zu ein Intervall (plus
         // Zufallsabweichung) später. So viel Puffer bleibt bis zum Höchstalter, sonst würden Preise „veraltet“.
         let max_age = self.price_max_age_hours.max(1) as f64;
-        let lag = (self.interval_minutes.max(15) + self.jitter_minutes.max(0)) as f64 / 60.0;
+        let lag = (self.interval_minutes.clamp(15, MAX_INTERVAL_MINUTES) + self.jitter_minutes.clamp(0, MAX_INTERVAL_MINUTES)) as f64 / 60.0;
         let limit = (max_age * 0.9 - lag).max(0.0);
         let hours = (self.full_scan_hours as f64).min(limit);
         // unter einer Stunde lohnt die Schnellprüfung nicht: dann jedes Mal alle Filialen
@@ -193,6 +221,8 @@ impl SourceConfig {
 pub struct Watch {
     pub id: String,
     pub name: String,
+    /// null (von älteren Versionen bei „NaN“ gespeichert) wird zu 0 = kein Wunschpreis, statt den Start zu verhindern
+    #[serde(deserialize_with = "crate::util::f64_or_zero")]
     pub target_price: f64,
     pub enabled: bool,
     pub ean: String,
@@ -417,6 +447,7 @@ impl Storage {
         if restored.watches.iter().any(|w| w.id.trim().is_empty() || !ids.insert(w.id.clone())) {
             return Err("Die Sicherung enthält Geräte ohne oder mit doppelter ID".into());
         }
+        restored.settings.check_limits().map_err(|e| format!("Die Sicherung enthält ungültige Einstellungen ({e})"))?;
         let count = restored.watches.len();
         self.with(|s| {
             s.settings = restored.settings;
@@ -575,6 +606,32 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
         assert!(text.contains("\"A\"") && !text.contains("\n  "), "kompakt gespeichert");
         assert_eq!(Storage::open(dir.path()).unwrap().list_watches().len(), 1);
+    }
+
+    #[test]
+    fn refresh_hours_survive_huge_interval_and_jitter() {
+        let settings = Settings { interval_minutes: i64::MAX, jitter_minutes: i64::MAX, price_max_age_hours: i64::MAX, ..Default::default() };
+        let hours = std::panic::catch_unwind(|| settings.refresh_hours()).expect("kein Überlauf");
+        assert!(hours.is_finite() && hours >= 0.0, "{hours}");
+    }
+
+    #[test]
+    fn loads_state_with_null_prices_from_earlier_versions() {
+        // Ältere Versionen speicherten einen Wunschpreis „NaN“ als null – der Start darf daran nicht scheitern
+        let dir = tempfile::tempdir().unwrap();
+        let text = json!({"watches": [{
+            "id": "w1", "name": "TV", "target_price": null,
+            "history": [{"time": "t", "shop": "expert", "price": null}],
+            "store_prices": {"expert": {"meta": {}, "stores": {"e_1": {"name": "A", "checked": "t",
+                "offer": {"price": null, "shipping": null, "total_price": null}}}}}
+        }]});
+        std::fs::write(dir.path().join("state.json"), text.to_string()).unwrap();
+        let storage = Storage::open(dir.path()).expect("Zustand mit null-Preisen lädt");
+        let watch = storage.get_watch("w1").unwrap();
+        assert_eq!(watch.target_price, 0.0);
+        assert_eq!(watch.history[0].price, 0.0);
+        // ein Angebot ohne Preis zählt nicht (kein Alarm zu 0 €), die Filiale wird beim nächsten Lauf neu abgefragt
+        assert!(watch.store_prices["expert"].stores["e_1"].offer.is_none());
     }
 
     #[test]

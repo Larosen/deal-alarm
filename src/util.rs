@@ -75,6 +75,13 @@ pub fn first_price(text: &str) -> Option<f64> {
     re.captures(text).and_then(|c| parse_price(&format!("{},{}", &c[1], &c[2])))
 }
 
+/// Zahl aus der gespeicherten Datei, null als 0. serde_json schreibt NaN/unendlich als null – ein einziger
+/// solcher Wert darf das Laden des Zustands nicht verhindern.
+pub fn f64_or_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
+}
+
 /// Preis aus einem JSON-Wert (Zahl oder Text).
 pub fn parse_price_value(value: &serde_json::Value) -> Option<f64> {
     match value {

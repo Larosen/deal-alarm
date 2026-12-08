@@ -74,9 +74,13 @@ static NEXT_CHECK: OnceLock<std::sync::Mutex<std::collections::HashMap<String, c
 /// folgenden Termin um `interval_minutes` weiter.
 fn reserve_slot(base: &str, interval_minutes: i64) -> std::time::Duration {
     let now = chrono::Local::now();
-    let mut map = NEXT_CHECK.get_or_init(Default::default).lock().unwrap();
+    // Ein abgebrochener Aufruf darf die Termine nicht dauerhaft sperren (vergiftete Sperre weiterverwenden)
+    let mut map = NEXT_CHECK.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     let start = map.get(base).copied().filter(|t| *t > now).unwrap_or(now);
-    map.insert(base.to_string(), start + chrono::Duration::minutes(interval_minutes.max(0)));
+    // höchstens ein Jahr Abstand: größere Werte ließen die Zeitrechnung überlaufen
+    let minutes = interval_minutes.clamp(0, crate::storage::MAX_INTERVAL_MINUTES);
+    let next = chrono::Duration::try_minutes(minutes).and_then(|d| start.checked_add_signed(d)).unwrap_or(start);
+    map.insert(base.to_string(), next);
     (start - now).to_std().unwrap_or_default()
 }
 
@@ -598,6 +602,17 @@ impl Source for Idealo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_interval_does_not_break_later_idealo_checks() {
+        // „1e30“ als Abstand wird zu i64::MAX: weder dieser noch spätere Termine dürfen abstürzen
+        let base = "http://huge-interval.invalid";
+        assert!(std::panic::catch_unwind(|| reserve_slot(base, i64::MAX)).is_ok());
+        let wait = std::panic::catch_unwind(|| reserve_slot(base, 0)).expect("Termin nach riesigem Abstand");
+        assert!(wait <= std::time::Duration::from_secs(367 * 24 * 3600), "{wait:?}");
+        // andere Basen bleiben nutzbar
+        assert!(std::panic::catch_unwind(|| reserve_slot("http://other-base.invalid", 30)).is_ok());
+    }
 
     #[test]
     fn repeated_rejection_doubles_the_pause() {

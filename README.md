@@ -100,7 +100,8 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
 - **Programmstand** in der Kopfzeile (Version und Git-Commit) und unter `/api/version`
 - Schreibende Anfragen von fremden Websites werden abgewiesen (Schutz vor CSRF)
 - Optionaler Passwortschutz (HTTP Basic Auth) über `UI_PASSWORD`, mit Sperre nach wiederholten Fehlversuchen
-  (10 innerhalb von 15 Minuten sperren die IP für 15 Minuten)
+  (10 innerhalb von 15 Minuten sperren die IP für 15 Minuten; bei IPv6 das ganze /64-Netz des Anschlusses, weil dort
+  jede Anfrage von einer neuen Adresse kommen kann)
 - **Protokoll und Fortschritt:** Jeder Shop hat eine eigene Warteschlange – expert wartet nicht auf den
   langsamen Euronics-Scan, neue Geräte werden sofort geprüft. Preistabelle und Statusleiste zeigen den Fortschritt
   live („120/361 Filialen, bisher günstigster …“), das Protokoll (Button oben) zeigt, was gerade passiert,
