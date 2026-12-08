@@ -63,6 +63,7 @@ export function shortError(text) {
   if (t.includes("anderen gerät")) return "anderes Gerät";
   // Shop führt die EAN nicht, hat aber ein ähnliches Gerät (Händler-Variante) – Bestätigung beim Aufklappen
   if (t.includes("gefunden wurde")) return "andere Variante";
+  if (t.includes("stundengrenze")) return "Stundenlimit";
   if (t.includes("bot-sperre") || t.includes("blockiert") || t.includes("lehnt") || t.includes("drosselt") || t.includes("prüfseite")) return "gesperrt";
   if (t.includes("nicht gefunden") || t.includes("führt ean") || t.includes("führt dieses")) return "nicht gefunden";
   return "Fehler";
