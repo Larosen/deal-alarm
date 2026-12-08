@@ -52,7 +52,7 @@ pub fn app_link(settings: &Settings, watch_id: Option<&str>) -> Option<String> {
 }
 
 /// Titel und Text des Dealalarms: Preis, Ersparnis zum Wunschpreis, Fundort und Vergleich mit den anderen Shops.
-pub fn deal_text(watch: &Watch, shop: &str, label: &str, result: &ShopResult, labels: &dyn Fn(&str) -> String) -> (String, String) {
+pub fn deal_text(watch: &Watch, shop: &str, label: &str, result: &ShopResult, settings: &Settings, labels: &dyn Fn(&str) -> String) -> (String, String) {
     let name = if !watch.name.is_empty() { watch.name.as_str() } else if !result.title.is_empty() { result.title.as_str() } else { "Gerät" };
     let price = result.price.unwrap_or(0.0);
     let title = format!("{name}: {} bei {label}", format_price(price));
@@ -79,8 +79,8 @@ pub fn deal_text(watch: &Watch, shop: &str, label: &str, result: &ShopResult, la
     let next = watch
         .results
         .iter()
-        .filter(|(id, r)| id.as_str() != shop && r.error.is_none())
-        .filter_map(|(id, r)| r.price.map(|p| (p, id.as_str())))
+        .filter(|(id, _)| id.as_str() != shop)
+        .filter_map(|(id, r)| current_price(watch, settings, id, r).map(|p| (p, id.as_str())))
         .min_by(|a, b| a.0.total_cmp(&b.0));
     match next {
         Some((other, id)) if other > price + 0.005 => {
@@ -103,7 +103,7 @@ async fn notify_deal(
     result: &ShopResult,
 ) -> Result<String, String> {
     let labels = |id: &str| shops::get(id).map_or_else(|| id.to_string(), |s| s.label().to_string());
-    let (title, message) = deal_text(watch, shop, label, result, &labels);
+    let (title, message) = deal_text(watch, shop, label, result, settings, &labels);
     notifier::send(
         client,
         settings,
@@ -455,17 +455,21 @@ pub fn wish_gap(watch: &Watch, settings: &Settings) -> Option<f64> {
     if watch.target_price <= 0.0 {
         return None;
     }
-    let max_age = settings.price_max_age_hours.max(1) as f64;
     let best = watch
         .results
         .iter()
-        .filter(|(shop, _)| settings.source_on(shop) && watch.source(shop).enabled)
-        .map(|(_, r)| r)
-        .filter(|r| r.error.is_none() && r.available)
-        .filter(|r| r.checked_at.is_empty() || crate::util::age_hours(&r.checked_at) <= max_age)
-        .filter_map(|r| r.price)
+        .filter_map(|(shop, r)| current_price(watch, settings, shop, r))
         .min_by(|a, b| a.total_cmp(b))?;
     Some(best / watch.target_price - 1.0)
+}
+
+/// Preis eines Shops, der noch zählt: Shop eingeschaltet (insgesamt und beim Gerät), ohne Fehler, verfügbar
+/// und nicht älter als das Höchstalter der Preise.
+fn current_price(watch: &Watch, settings: &Settings, shop: &str, r: &ShopResult) -> Option<f64> {
+    let max_age = settings.price_max_age_hours.max(1) as f64;
+    let on = settings.source_on(shop) && watch.source(shop).enabled;
+    let fresh = r.checked_at.is_empty() || crate::util::age_hours(&r.checked_at) <= max_age;
+    r.price.filter(|_| on && fresh && r.error.is_none() && r.available)
 }
 
 /// Nächste am Wunschpreis zuerst; Geräte ohne bekannten Preis am Ende (Reihenfolge sonst unverändert).
@@ -619,9 +623,12 @@ mod tests {
         let mut w = Watch { name: "Samsung S94H 65\"".into(), id: "w1".into(), ..watch(1400.0) };
         w.results.insert("euronics".into(), priced(Some(1679.0)));
         w.results.insert("amazon".into(), ShopResult { error: Some("gesperrt".into()), ..priced(Some(999.0)) });
+        for shop in ["euronics", "amazon"] {
+            w.sources.insert(shop.into(), SourceConfig { enabled: true, ..Default::default() });
+        }
         let result = ShopResult { detail: "THEINER Vilshofen, versandfähig".into(), title: "Samsung GQ65S94HAEXZG".into(), ..priced(Some(1379.0)) };
         let labels = |id: &str| if id == "euronics" { "Euronics".to_string() } else { id.to_string() };
-        let (title, text) = deal_text(&w, "expert", "expert", &result, &labels);
+        let (title, text) = deal_text(&w, "expert", "expert", &result, &Settings::default(), &labels);
         assert_eq!(title, "Samsung S94H 65\": 1.379,00 € bei expert");
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "21,00 € (1,5 %) unter deinem Wunschpreis von 1.400,00 €");
@@ -631,8 +638,32 @@ mod tests {
         assert_eq!(lines[3], "Nächstbester Shop: Euronics für 1.679,00 € (300,00 € mehr)");
 
         // genau der Wunschpreis, kein anderer Shop
-        let (_, text) = deal_text(&watch(500.0), "expert", "expert", &priced(Some(500.0)), &labels);
+        let (_, text) = deal_text(&watch(500.0), "expert", "expert", &priced(Some(500.0)), &Settings::default(), &labels);
         assert_eq!(text, "Genau dein Wunschpreis von 500,00 €");
+    }
+
+    #[test]
+    fn deal_text_ignores_disabled_and_stale_shops() {
+        let labels = |id: &str| id.to_string();
+        let result = priced(Some(1379.0));
+        let enabled = SourceConfig { enabled: true, ..Default::default() };
+        let mut w = Watch { name: "TV".into(), ..watch(1400.0) };
+        for shop in ["idealo", "amazon", "euronics"] {
+            w.sources.insert(shop.into(), enabled.clone());
+        }
+        // idealo insgesamt ausgeschaltet, Amazon am Gerät abgewählt, Euronics-Preis von vorgestern
+        w.sources.insert("amazon".into(), SourceConfig { enabled: false, ..Default::default() });
+        w.results.insert("idealo".into(), ShopResult { checked_at: now_iso(), ..priced(Some(999.0)) });
+        w.results.insert("amazon".into(), ShopResult { checked_at: now_iso(), ..priced(Some(1099.0)) });
+        let old = (chrono::Local::now() - chrono::Duration::hours(48)).to_rfc3339();
+        w.results.insert("euronics".into(), ShopResult { checked_at: old, ..priced(Some(1199.0)) });
+        let settings = Settings { disabled_sources: vec!["idealo".into()], ..Settings::default() };
+        let (_, text) = deal_text(&w, "expert", "expert", &result, &settings, &labels);
+        assert!(!text.contains("günstiger") && !text.contains("Nächstbester"), "{text}");
+        // ein eingeschalteter Shop mit aktuellem Preis wird weiter genannt
+        w.results.insert("euronics".into(), ShopResult { checked_at: now_iso(), ..priced(Some(1199.0)) });
+        let (_, text) = deal_text(&w, "expert", "expert", &result, &settings, &labels);
+        assert!(text.ends_with("Noch günstiger: euronics für 1.199,00 €"), "{text}");
     }
 
     #[test]
