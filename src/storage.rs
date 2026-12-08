@@ -221,6 +221,8 @@ impl SourceConfig {
 pub struct Watch {
     pub id: String,
     pub name: String,
+    /// null (von älteren Versionen bei „NaN“ gespeichert) wird zu 0 = kein Wunschpreis, statt den Start zu verhindern
+    #[serde(deserialize_with = "crate::util::f64_or_zero")]
     pub target_price: f64,
     pub enabled: bool,
     pub ean: String,
@@ -611,6 +613,25 @@ mod tests {
         let settings = Settings { interval_minutes: i64::MAX, jitter_minutes: i64::MAX, price_max_age_hours: i64::MAX, ..Default::default() };
         let hours = std::panic::catch_unwind(|| settings.refresh_hours()).expect("kein Überlauf");
         assert!(hours.is_finite() && hours >= 0.0, "{hours}");
+    }
+
+    #[test]
+    fn loads_state_with_null_prices_from_earlier_versions() {
+        // Ältere Versionen speicherten einen Wunschpreis „NaN“ als null – der Start darf daran nicht scheitern
+        let dir = tempfile::tempdir().unwrap();
+        let text = json!({"watches": [{
+            "id": "w1", "name": "TV", "target_price": null,
+            "history": [{"time": "t", "shop": "expert", "price": null}],
+            "store_prices": {"expert": {"meta": {}, "stores": {"e_1": {"name": "A", "checked": "t",
+                "offer": {"price": null, "shipping": null, "total_price": null}}}}}
+        }]});
+        std::fs::write(dir.path().join("state.json"), text.to_string()).unwrap();
+        let storage = Storage::open(dir.path()).expect("Zustand mit null-Preisen lädt");
+        let watch = storage.get_watch("w1").unwrap();
+        assert_eq!(watch.target_price, 0.0);
+        assert_eq!(watch.history[0].price, 0.0);
+        // ein Angebot ohne Preis zählt nicht (kein Alarm zu 0 €), die Filiale wird beim nächsten Lauf neu abgefragt
+        assert!(watch.store_prices["expert"].stores["e_1"].offer.is_none());
     }
 
     #[test]
