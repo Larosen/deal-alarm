@@ -183,10 +183,21 @@ pub fn unspecified() -> IpAddr {
 }
 
 /// Wofür Fehlversuche gezählt werden: IPv4-Adresse bzw. das /64-Netz einer IPv6-Adresse – ein Anschluss bekommt
-/// ein ganzes /64 und könnte sonst für jeden Versuch eine neue Adresse nehmen.
+/// ein ganzes /64 und könnte sonst für jeden Versuch eine neue Adresse nehmen. Ausnahmen mit voller Adresse:
+/// `::`/`::1` und Adressen, die eine IPv4-Adresse enthalten (NAT64 `64:ff9b::/96`, `::/96`) – dort stünde ein
+/// /64 für viele verschiedene Besucher.
 fn guard_key(ip: IpAddr) -> IpAddr {
+    const NAT64: u128 = 0x0064_ff9b_0000_0000_0000_0000_0000_0000;
+    const PREFIX_96: u128 = !(u32::MAX as u128);
     match normalize(ip) {
-        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u64::MAX as u128))),
+        IpAddr::V6(v6) => {
+            let bits = u128::from(v6);
+            if bits & PREFIX_96 == 0 || bits & PREFIX_96 == NAT64 {
+                IpAddr::V6(v6)
+            } else {
+                IpAddr::V6(Ipv6Addr::from(bits & !(u64::MAX as u128)))
+            }
+        }
         v4 => v4,
     }
 }
@@ -341,5 +352,25 @@ mod tests {
         assert!(matches!(guard.check(ip("2001:db8:1:3::1")), LoginCheck::Allowed));
         guard.succeeded(ip("2001:db8:1:2::1"));
         assert!(matches!(guard.check(ip("2001:db8:1:2::abcd")), LoginCheck::Allowed));
+    }
+
+    #[test]
+    fn login_guard_keeps_ipv4_loopback_and_nat64_addresses_apart() {
+        let guard = LoginGuard::new(1, Duration::from_secs(60), Duration::from_secs(60));
+        let locked = |s: &str| matches!(guard.check(ip(s)), LoginCheck::Locked(_));
+        // IPv4: genau die Adresse, auch in IPv6-Schreibweise
+        guard.failed(ip("198.51.100.7"));
+        assert!(locked("198.51.100.7") && locked("::ffff:198.51.100.7"));
+        assert!(!locked("198.51.100.8"));
+        // Loopback ist nicht dasselbe wie „Adresse unbekannt“ (::)
+        guard.failed(ip("::1"));
+        assert!(locked("::1"));
+        assert!(matches!(guard.check(unspecified()), LoginCheck::Allowed));
+        // NAT64 (64:ff9b::/96) und ::/96 enthalten je eine IPv4-Adresse: jede für sich
+        guard.failed(ip("64:ff9b::c633:6407"));
+        assert!(locked("64:ff9b::c633:6407"));
+        assert!(!locked("64:ff9b::c633:6408"));
+        guard.failed(ip("::c633:6407"));
+        assert!(!locked("::c633:6408"));
     }
 }
