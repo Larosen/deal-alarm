@@ -17,7 +17,9 @@ listed below were not examined in depth.
   reaches the limit – the lockout control is fully defeated, password guessing is limited only by bandwidth.
 - **Reproduction:** unit test `clientip::tests::login_guard_counts_an_ipv6_network_not_each_address`
   (three failures from three addresses of `2001:db8:1:2::/64` did not lock before the fix).
-- **Fix:** failures are keyed by the /64 network for IPv6 (`guard_key`), IPv4 unchanged.
+- **Fix:** failures are keyed by the /64 network for IPv6 (`guard_key`), IPv4 unchanged. Review follow-up
+  cb5c507: `::/96` (incl. `::`, `::1`) and NAT64 `64:ff9b::/96` keep the full address, so loopback no longer
+  collides with the unknown-address key and NAT64 IPv4 clients are not locked out together. README updated.
 - **Residual:** an attacker with many /64s (e.g. a routed /48) still gets 10 guesses per /64; a strong password
   remains the real control. The attempts map is bounded only by the 15-minute window.
 
@@ -28,11 +30,27 @@ listed below were not examined in depth.
   and the container restart-looped until state.json was edited by hand – a persistent remote DoS.
 - Test: `api::tests::non_finite_wish_price_is_rejected_and_state_reloads`. Details in the bugfix plan (#1).
 
-### S2b – Scheduler task killed by an out-of-range interval (medium) – fixed in 1049477
+### S2b – Background tasks killed by out-of-range interval settings (medium) – fixed in 1049477, 8afe23f, 8894b84, 363f6fc
 
 - `PUT /api/settings {"interval_minutes":1e30,"near_interval_minutes":0}` panicked the scheduler task
   (`Duration::from_secs_f64`), silently stopping all automatic checks until restart.
-- Test: `checker::tests::huge_intervals_do_not_overflow_the_timer`.
+  Test: `checker::tests::huge_intervals_do_not_overflow_the_timer` (1049477).
+- The first fix covered only the scheduler. Code review found the same class in the idealo queue
+  (`chrono::Duration::minutes` panic while holding `NEXT_CHECK`, poisoning the mutex so every later idealo check
+  panicked until restart; 8afe23f, test `shops::idealo::tests::huge_interval_does_not_break_later_idealo_checks`)
+  and an i64 overflow in `Settings::refresh_hours` (8894b84).
+- Since 363f6fc interval and hour settings above one year are rejected in `PUT /api/settings` and on restore
+  (`api::tests::absurd_intervals_never_enter_the_state`); runtime clamping stays for existing files.
+- Not covered: extreme values of the other numeric settings (rates, worker count, store budgets, pickup radius,
+  ntfy priority) were only checked for lower bounds, not systematically for overflow.
+
+### S2c – Already-bricked instances (follow-up to S2) – fixed in a00cee9
+
+- de010ff stopped new `null` prices, but a state.json already containing `"target_price": null` still failed to
+  load. `target_price` and history prices now read `null` as 0 (no wish price → no alarm); a stored offer with a
+  `null` price is read as "no offer" (never a 0-euro alarm). Test:
+  `storage::tests::loads_state_with_null_prices_from_earlier_versions`; also verified by starting the binary on
+  the state.json produced by the original reproduction.
 
 ## Confirmed, not fixed (owner decision)
 

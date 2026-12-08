@@ -12,7 +12,10 @@
 
 ## Global Constraints
 
-- No dependency bumps, no style churn, existing tests stay untouched.
+- No dependency bumps, no style churn, existing tests are not weakened (assertions unchanged). Exception
+  recorded: Task 3 added two setup lines (`w.sources` enabled for euronics/amazon) to the existing test
+  `checker::tests::deal_text_names_savings_place_and_next_best_shop`, because the fix ignores shops that are
+  not enabled and the fixture had never enabled them; its assertions are unchanged.
 - One bug = test + fix in one commit; commit messages end with the Co-Authored-By / Claude-Session lines.
 - CI gates: `cargo test --locked`, `cargo build --locked`, `npx playwright test` (e2e/).
 
@@ -76,10 +79,23 @@
 | # | Commit | Test |
 |---|--------|------|
 | 1 | de010ff | `api::tests::non_finite_wish_price_is_rejected_and_state_reloads` |
+| 1b (review) – already-bricked state.json with `null` prices still failed to load | a00cee9 | `storage::tests::loads_state_with_null_prices_from_earlier_versions` |
 | 2 | 1049477 | `checker::tests::huge_intervals_do_not_overflow_the_timer` |
+| 2b (review) – idealo queue panicked (and poisoned its lock) on a huge `idealo_interval_minutes` | 8afe23f | `shops::idealo::tests::huge_interval_does_not_break_later_idealo_checks` |
+| 2c (review) – `Settings::refresh_hours` i64 overflow | 8894b84 | `storage::tests::refresh_hours_survive_huge_interval_and_jitter` |
+| 2d (review) – reject interval/hour settings above one year (API and restore) | 363f6fc | `api::tests::absurd_intervals_never_enter_the_state` |
 | 3 | 39bc475 | `checker::tests::deal_text_ignores_disabled_and_stale_shops` |
 | S1 (security audit) | e7dd480 | `clientip::tests::login_guard_counts_an_ipv6_network_not_each_address` |
+| S1b (review) – `::1`/`::` collision, NAT64 and `::/96` collapsed into one key | cb5c507 | `clientip::tests::login_guard_keeps_ipv4_loopback_and_nat64_addresses_apart` |
 
-Final verification: `cargo test --locked` 130 passed; `cargo build --locked` ok; `cargo clippy --all-targets`
-no warnings; e2e 33 passed. #1 and #2 re-checked against the rebuilt binary (NaN → HTTP 400, restart works;
-no scheduler panic with `interval_minutes: 1e30`).
+Coverage notes (to avoid overstating):
+
+- The first pass fixed bug 2 only in the scheduler; the code review found the same overflow class in the idealo
+  queue and in `refresh_hours`, now fixed. Interval/hour settings are now bounded at input. Other numeric
+  settings (rates per minute, `expert_workers`, `pickup_km`, `*_stores_per_cycle`, `ntfy_priority`) were not
+  audited for extreme values beyond confirming they are clamped from below.
+- Tolerant loading covers the fields a non-finite value could realistically have reached (`target_price`,
+  history price, stored offer price/total). Other f64 fields (e.g. coordinates) are still strict.
+- Bug 4 (scraped "NaN"/"inf" in `parse_price`) remains unfixed; tolerant loading now limits its worst case.
+
+See the commit list in the final report for the verification run after the review fixes.
