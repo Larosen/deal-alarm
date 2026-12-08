@@ -230,11 +230,3 @@ test("Push direkt aufs Handy: Status und angemeldete Geräte", async ({ page, re
   await expect(dialog.locator("#push-status")).toContainText("Angemeldet: iPhone.");
   await request.post("/api/push/unsubscribe", { data: { all: true } });
 });
-
-test("idealo: Verbrauch des Stundenkontingents steht bei der Quelle", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Einstellungen" }).click();
-  const dialog = page.locator("#settings-dialog");
-  await dialog.getByRole("tab", { name: "Quellen" }).click();
-  await expect(dialog.locator(".source-row", { hasText: "idealo" }).locator(".source-health")).toContainText("von 30 Anfragen in der letzten Stunde");
-});

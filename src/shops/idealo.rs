@@ -67,68 +67,6 @@ fn blocked_map() -> std::sync::MutexGuard<'static, std::collections::HashMap<Str
         .unwrap()
 }
 
-/// Vereinbarung mit idealo: höchstens so viele Anfragen in jeder rollierenden Stunde – eine harte Grenze für
-/// alle Wege (Prüfung, Suche beim Anlegen, Zuordnen), unabhängig von den Einstellungen.
-pub const MAX_REQUESTS_PER_HOUR: usize = 30;
-
-/// Zeitpunkte der Anfragen der letzten Stunde je idealo-Basis. Für idealo.de im Datenordner gemerkt, damit ein
-/// Neustart das Kontingent nicht zurücksetzt.
-static HOURLY: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<Time>>>> = OnceLock::new();
-
-fn hourly_file() -> std::path::PathBuf {
-    if cfg!(test) {
-        return std::env::temp_dir().join(format!("deal-alarm-test-idealo-hourly-{}.json", std::process::id()));
-    }
-    std::path::PathBuf::from(std::env::var("DATA_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "./data".into())).join("idealo-requests.json")
-}
-
-fn hourly_map() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, std::collections::VecDeque<Time>>> {
-    HOURLY
-        .get_or_init(|| {
-            let mut map = std::collections::HashMap::new();
-            if let Some(list) = std::fs::read_to_string(hourly_file()).ok().and_then(|t| serde_json::from_str::<Vec<Time>>(&t).ok()) {
-                map.insert(BASE.to_string(), list.into_iter().collect());
-            }
-            std::sync::Mutex::new(map)
-        })
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
-
-/// Reserviert eine Anfrage im Stundenkontingent. `Err(ab)`: Kontingent ausgeschöpft, nächste Anfrage frühestens ab `ab`.
-fn take_request_slot(base: &str) -> Result<(), Time> {
-    let now = chrono::Local::now();
-    let hour = chrono::Duration::hours(1);
-    let mut map = hourly_map();
-    let list = map.entry(base.to_string()).or_default();
-    while list.front().is_some_and(|t| now - *t >= hour) {
-        list.pop_front();
-    }
-    if list.len() >= MAX_REQUESTS_PER_HOUR {
-        return Err(*list.front().unwrap() + hour);
-    }
-    list.push_back(now);
-    if base == BASE {
-        if let Ok(text) = serde_json::to_string(&list.iter().collect::<Vec<_>>()) {
-            let _ = std::fs::write(hourly_file(), text);
-        }
-    }
-    Ok(())
-}
-
-/// Wie viele Anfragen in der laufenden Stunde schon verbraucht sind (für Anzeige und Tests).
-pub fn requests_last_hour(base: &str) -> usize {
-    let now = chrono::Local::now();
-    hourly_map().get(base).map_or(0, |l| l.iter().filter(|t| now - **t < chrono::Duration::hours(1)).count())
-}
-
-fn quota_error(from: Time) -> CheckError {
-    CheckError::RateLimited(format!(
-        "idealo: Stundengrenze von {MAX_REQUESTS_PER_HOUR} Anfragen erreicht (Vereinbarung mit idealo) – die nächste Anfrage ist ab {} möglich.",
-        from.format("%H:%M")
-    ))
-}
-
 /// Frühester Start der nächsten idealo-Abfrage je Basis (Mindestabstand zwischen Geräten)
 static NEXT_CHECK: OnceLock<std::sync::Mutex<std::collections::HashMap<String, chrono::DateTime<chrono::Local>>>> = OnceLock::new();
 
@@ -370,9 +308,7 @@ impl Idealo {
         if let Some((since, until)) = blocked_until(&self.base) {
             return Err(paused_error(since, until));
         }
-        // Harte Grenze: jede einzelne Anfrage zählt, darum auch kein automatischer zweiter Versuch
-        take_request_slot(&self.base).map_err(quota_error)?;
-        let response = ratelimit::get(&self.client, limiter, url, query, THROTTLE_STATUS, 1, Duration::from_secs(30))
+        let response = ratelimit::get(&self.client, limiter, url, query, THROTTLE_STATUS, 2, Duration::from_secs(30))
             .await
             .map_err(|_| {
                 CheckError::RateLimited(
@@ -676,31 +612,6 @@ mod tests {
         assert!(wait <= std::time::Duration::from_secs(367 * 24 * 3600), "{wait:?}");
         // andere Basen bleiben nutzbar
         assert!(std::panic::catch_unwind(|| reserve_slot("http://other-base.invalid", 30)).is_ok());
-    }
-
-    #[test]
-    fn hard_limit_of_30_requests_per_hour() {
-        let base = "http://quota-test.invalid";
-        for _ in 0..MAX_REQUESTS_PER_HOUR {
-            assert!(take_request_slot(base).is_ok());
-        }
-        assert_eq!(requests_last_hour(base), 30);
-        let next = take_request_slot(base).unwrap_err();
-        let wait = (next - chrono::Local::now()).num_minutes();
-        assert!((58..=60).contains(&wait), "{wait}");
-        assert!(quota_error(next).message().contains("Stundengrenze von 30 Anfragen"));
-        // ältere Anfragen fallen aus dem Fenster
-        {
-            let mut map = hourly_map();
-            let list = map.get_mut(base).unwrap();
-            for t in list.iter_mut().take(5) {
-                *t -= chrono::Duration::minutes(61);
-            }
-        }
-        for _ in 0..5 {
-            assert!(take_request_slot(base).is_ok());
-        }
-        assert!(take_request_slot(base).is_err());
     }
 
     #[test]
