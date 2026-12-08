@@ -507,6 +507,7 @@ async fn store_prices(State(app): State<AppState>, Path(id): Path<String>, Query
 async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResult {
     let body = json_body(request).await?;
     let settings = merge_settings(&app.storage.get_settings(), &body)?;
+    settings.check_limits().map_err(ApiError::bad)?;
     if settings.interval_minutes < 15 {
         return Err(ApiError::bad("Intervall muss mindestens 15 Minuten betragen"));
     }
@@ -951,6 +952,30 @@ mod tests {
         assert_eq!(h.storage.get_watch(id).unwrap().target_price, 199.0);
         h.storage.flush();
         assert!(Storage::open(h._dir.path()).is_ok(), "gespeicherter Zustand lässt sich wieder laden");
+    }
+
+    #[tokio::test]
+    async fn absurd_intervals_never_enter_the_state() {
+        let h = harness(None);
+        for (key, value) in [
+            ("interval_minutes", json!("1e30")), ("near_interval_minutes", json!(1e30)), ("jitter_minutes", json!(1e30)),
+            ("idealo_interval_minutes", json!(1e30)), ("full_scan_hours", json!(1e12)), ("no_offer_recheck_hours", json!(1e12)),
+            ("price_max_age_hours", json!(1e12)),
+        ] {
+            let (status, err) = call(&h.app, "PUT", "/api/settings", Some(json!({key: value})), None).await;
+            assert_eq!(status, 400, "{key}");
+            assert!(err["error"].as_str().unwrap().contains("höchstens"), "{key}: {err}");
+        }
+        let saved = h.storage.get_settings();
+        assert_eq!((saved.interval_minutes, saved.idealo_interval_minutes, saved.price_max_age_hours), (120, 30, 24));
+        // ein Jahr ist noch erlaubt
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"interval_minutes": 366 * 24 * 60})), None).await;
+        assert_eq!(status, 200);
+        // Sicherung mit solchen Werten wird abgelehnt, der Zustand bleibt
+        let (status, err) = call(&h.app, "POST", "/api/backup", Some(json!({"settings": {"interval_minutes": i64::MAX}, "watches": []})), None).await;
+        assert_eq!(status, 400);
+        assert!(err["error"].as_str().unwrap().contains("höchstens"), "{err}");
+        assert_eq!(h.storage.get_settings().interval_minutes, 366 * 24 * 60);
     }
 
     #[tokio::test]

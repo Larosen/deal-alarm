@@ -99,6 +99,30 @@ impl PushSubscription {
 }
 
 impl Settings {
+    /// Obergrenzen für Abstände und Zeiten (ein Jahr): größere Werte sind Tippfehler und ließen Zeitgeber und
+    /// Zeitrechnung überlaufen. Fehlertext für die Oberfläche.
+    pub fn check_limits(&self) -> Result<(), String> {
+        let max_hours = MAX_INTERVAL_MINUTES / 60;
+        let minutes = [
+            ("Intervall", self.interval_minutes),
+            ("Zufallsabweichung", self.jitter_minutes),
+            ("Zusatzprüfung nahe am Wunschpreis", self.near_interval_minutes),
+            ("idealo-Abstand", self.idealo_interval_minutes),
+        ];
+        if let Some((name, _)) = minutes.iter().find(|(_, v)| *v > MAX_INTERVAL_MINUTES) {
+            return Err(format!("{name}: höchstens {MAX_INTERVAL_MINUTES} Minuten (ein Jahr)"));
+        }
+        let hours = [
+            ("Schnellprüfung", self.full_scan_hours),
+            ("Filialen ohne Angebot", self.no_offer_recheck_hours),
+            ("Gültigkeit der Filialpreise", self.price_max_age_hours),
+        ];
+        if let Some((name, _)) = hours.iter().find(|(_, v)| *v > max_hours) {
+            return Err(format!("{name}: höchstens {max_hours} Stunden (ein Jahr)"));
+        }
+        Ok(())
+    }
+
     /// Ist die Quelle insgesamt eingeschaltet (nicht unter „ganz aus“)?
     pub fn source_on(&self, id: &str) -> bool {
         !self.disabled_sources.iter().any(|s| s == id)
@@ -421,6 +445,7 @@ impl Storage {
         if restored.watches.iter().any(|w| w.id.trim().is_empty() || !ids.insert(w.id.clone())) {
             return Err("Die Sicherung enthält Geräte ohne oder mit doppelter ID".into());
         }
+        restored.settings.check_limits().map_err(|e| format!("Die Sicherung enthält ungültige Einstellungen ({e})"))?;
         let count = restored.watches.len();
         self.with(|s| {
             s.settings = restored.settings;
