@@ -31,8 +31,12 @@ ENV DATA_DIR=/data \
 
 # Zeitzonendaten (sonst greift TZ nicht) und Stammzertifikate: reqwest prüft HTTPS-Verbindungen
 # gegen die Zertifikate des Systems, ohne ca-certificates schlüge jede Shop-Abfrage fehl
-# apt-get upgrade: Debian-Sicherheitsupdates, die das Basis-Image noch nicht enthält (der wöchentliche Neubau holt sie)
-RUN apt-get update \
+# apt-get upgrade: Debian-Sicherheitsupdates, die das Basis-Image noch nicht enthält.
+# BUILD_DATE ändert sich bei jedem Bau: Diese Schicht kommt dadurch nie aus dem Build-Cache, jeder Bau holt die
+# aktuellen Updates (vorher blieb ein Neubau mit Cache auf dem alten Paketstand).
+ARG BUILD_DATE=""
+RUN echo "Pakete aktualisiert für Build ${BUILD_DATE}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends tzdata ca-certificates \
     && rm -rf /var/lib/apt/lists/*

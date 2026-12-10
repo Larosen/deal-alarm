@@ -37,16 +37,40 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: write # Neubau des Images anstoßen
+    env:
+      TRIVY_USERNAME: ${{ github.actor }}
+      TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+      SCAN: >-
+        docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD
+        aquasec/trivy:0.73.0@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c
+        image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress
+        ghcr.io/larosen/deal-alarm:latest
     steps:
       - name: Trivy-Scan des veröffentlichten Images
+        id: scan
+        continue-on-error: true
+        run: $SCAN
+      # Lücken in Debian-Systempaketen behebt ein Neubau (das Dockerfile spielt die Sicherheitsupdates ein).
+      # Darum zuerst selbst neu bauen und erneut prüfen; fehlschlagen nur, wenn danach noch etwas offen ist.
+      - name: Image neu bauen
+        if: steps.scan.outcome == 'failure'
         env:
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-        run: >
-          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD
-          aquasec/trivy:0.73.0@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c
-          image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress
-          ghcr.io/larosen/deal-alarm:latest
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          before=$(gh run list --workflow docker.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+          gh workflow run docker.yml --ref main
+          for i in $(seq 1 30); do
+            id=$(gh run list --workflow docker.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+            [ "$id" != "$before" ] && break
+            sleep 5
+          done
+          [ "$id" != "$before" ] || { echo "Neubau wurde nicht gestartet"; exit 1; }
+          gh run watch "$id" --exit-status --interval 20
+      - name: Erneuter Scan nach dem Neubau
+        if: steps.scan.outcome == 'failure'
+        run: $SCAN
 
   # Scheduled runs only: a failed scan opens an issue (or comments on the open one), so nothing goes unseen
   report:
@@ -64,6 +88,6 @@ jobs:
         run: |
           title="Security scan found vulnerabilities"
           gh label create security --color B60205 --description "Known vulnerabilities" --force
-          body="The daily security scan failed: $RUN_URL"$'\n\n'"Renovate opens fix PRs for dependencies by itself. Findings in the image's system packages are fixed by the next image build (weekly or on the next push to main)."
+          body="The daily security scan failed: $RUN_URL"$'\n\n'"Renovate opens fix PRs for dependencies by itself. The image was already rebuilt automatically and scanned again; the findings below remain after that rebuild."
           num=$(gh issue list --state open --label security --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then gh issue comment "$num" --body "Still failing: $RUN_URL"; else gh issue create --title "$title" --label security --body "$body"; fi
