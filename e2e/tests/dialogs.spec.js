@@ -107,6 +107,32 @@ test("Einstellungen: Home Assistant als zweiter Benachrichtigungsweg, Token blei
   expect(await page.content()).not.toContain("ha-geheim-123");
 });
 
+test("Weitere Benachrichtigungswege: Telegram und Webhook speichern, Token bleibt verborgen, Test zeigt jeden Weg", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.locator("#ch-telegram summary").click();
+  await dialog.locator("input[name=telegram_token]").fill("123456:geheimer-bot-token");
+  await dialog.locator("input[name=telegram_chat_id]").fill("4242");
+  await dialog.locator("#ch-webhook summary").click();
+  await dialog.locator("input[name=webhook_url]").fill("http://127.0.0.1:9/hook");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  await expect(dialog.locator("input[name=telegram_token]")).toHaveValue("••••");
+  await expect(dialog.locator("input[name=telegram_chat_id]")).toHaveValue("4242");
+  expect(await page.content()).not.toContain("geheimer-bot-token");
+  await dialog.getByRole("button", { name: "Testnachricht senden" }).click();
+  await expect(dialog.locator(".test-line").filter({ hasText: "Webhook" })).toHaveClass(/fail/, { timeout: 30000 });
+  await expect(dialog.locator(".test-line").filter({ hasText: "Telegram" })).toHaveCount(1, { timeout: 30000 });
+  // zurücksetzen
+  await dialog.locator("input[name=telegram_token]").fill("");
+  await dialog.locator("input[name=telegram_chat_id]").fill("");
+  await dialog.locator("input[name=webhook_url]").fill("");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test("Alle Varianten: Modellreihe wird vorgeschlagen, gespeichert und geprüft", async ({ page }) => {
   await page.goto("/");
   const row = page.locator(".card-head", { hasText: "LG OLED65G68LW" });

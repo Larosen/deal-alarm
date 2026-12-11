@@ -124,7 +124,7 @@
     <h2>Einstellungen</h2>
     <fieldset>
       <legend>Benachrichtigungen</legend>
-      <p class="hint">Der Alarm geht an jeden eingerichteten Weg – ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald einer angenommen hat.</p>
+      <p class="hint">Der Alarm geht an jeden eingerichteten Weg – Push, E-Mail, Telegram, ntfy und die anderen unten. Er gilt als zugestellt, sobald einer angenommen hat.</p>
       <h3 class="sub">Push direkt aufs Handy</h3>
       <p id="push-status" class="hint"></p>
       <div class="backup-actions">
@@ -157,6 +157,68 @@
         <label>Webhook-ID<input name="ha_webhook_id" placeholder="deal-alarm-7f3k2q" autocomplete="off"></label>
         <p class="hint">Der Deal-Alarm schickt <code>title</code>, <code>message</code>, <code>url</code> und <code>app_url</code> an
           <code>/api/webhook/&lt;ID&gt;</code>. In der Automation stehen sie als <code>trigger.json.title</code> usw. zur Verfügung.</p>
+      </details>
+      <h3 class="sub">Weitere Wege</h3>
+      <p class="hint">Jeder Weg ist aus, solange seine Felder leer sind. Alle sind kostenlos nutzbar.</p>
+      <details class="more" id="ch-email">
+        <summary>E-Mail</summary>
+        <div class="row">
+          <label>SMTP-Server<input name="smtp_host" placeholder="smtp.gmail.com" autocomplete="off"></label>
+          <label>Port<input name="smtp_port" type="number" min="1" max="65535" inputmode="numeric"></label>
+        </div>
+        <label>Verschlüsselung
+          <select name="smtp_security">
+            <option value="starttls">STARTTLS (meist Port 587)</option>
+            <option value="tls">TLS (meist Port 465)</option>
+            <option value="none">keine (nur im eigenen Netz)</option>
+          </select>
+        </label>
+        <div class="row">
+          <label>Benutzername<input name="smtp_user" autocomplete="off"></label>
+          <label>Passwort<input name="smtp_password" type="password" autocomplete="new-password"></label>
+        </div>
+        <div class="row">
+          <label>Absender <span class="muted">(leer = Benutzername)</span><input name="mail_from" placeholder="Deal-Alarm &lt;ich@example.org&gt;" autocomplete="off"></label>
+          <label>Empfänger <span class="muted">(mehrere mit Komma)</span><input name="mail_to" placeholder="ich@example.org" autocomplete="off"></label>
+        </div>
+        <p class="hint">Bei Gmail, GMX oder web.de ein App-Passwort anlegen und hier eintragen, nicht das normale Passwort.</p>
+      </details>
+      <details class="more" id="ch-telegram">
+        <summary>Telegram</summary>
+        <div class="row">
+          <label>Bot-Token<input name="telegram_token" type="password" autocomplete="new-password"></label>
+          <label>Chat-ID<input name="telegram_chat_id" placeholder="123456789" autocomplete="off"></label>
+        </div>
+        <p class="hint">Bot bei <code>@BotFather</code> mit <code>/newbot</code> anlegen und den Token kopieren. Dem Bot einmal schreiben,
+          dann zeigt <code>@userinfobot</code> die eigene Chat-ID.</p>
+      </details>
+      <details class="more" id="ch-gotify">
+        <summary>Gotify</summary>
+        <div class="row">
+          <label>Server<input name="gotify_url" type="url" inputmode="url" placeholder="https://gotify.example.org"></label>
+          <label>App-Token<input name="gotify_token" type="password" autocomplete="new-password"></label>
+        </div>
+        <p class="hint">Im Gotify-Webinterface unter „Apps“ eine App anlegen und deren Token eintragen.</p>
+      </details>
+      <details class="more" id="ch-discord">
+        <summary>Discord</summary>
+        <label>Webhook-Adresse<input name="discord_webhook" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…"></label>
+        <p class="hint">Kanal-Einstellungen → Integrationen → Webhooks → Neuer Webhook → URL kopieren.</p>
+      </details>
+      <details class="more" id="ch-matrix">
+        <summary>Matrix (z. B. Element)</summary>
+        <label>Homeserver<input name="matrix_homeserver" type="url" inputmode="url" placeholder="https://matrix.org"></label>
+        <div class="row">
+          <label>Raum-ID<input name="matrix_room" placeholder="!abc123:matrix.org" autocomplete="off"></label>
+          <label>Zugriffstoken<input name="matrix_token" type="password" autocomplete="new-password"></label>
+        </div>
+        <p class="hint">Raum-ID steht in Element unter Raumeinstellungen → Erweitert. Den Token am besten von einem eigenen Bot-Konto nehmen.</p>
+      </details>
+      <details class="more" id="ch-webhook">
+        <summary>Eigener Webhook</summary>
+        <label>Adresse<input name="webhook_url" type="url" inputmode="url" placeholder="https://example.org/hook"></label>
+        <p class="hint">Der Deal-Alarm schickt per POST JSON mit <code>title</code>, <code>message</code>, <code>url</code>, <code>app_url</code>,
+          <code>tags</code> und <code>text</code> – passt z. B. zu n8n, Node-RED, IFTTT oder Zapier.</p>
       </details>
       <label>Adresse dieser Oberfläche <span class="muted">(optional, für den Knopf „Deal-Alarm öffnen“ im Alarm)</span>
         <input name="public_url" type="url" placeholder="https://deals.example.org" inputmode="url"></label>

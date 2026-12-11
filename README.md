@@ -1,7 +1,7 @@
 # 🔔 Deal-Alarm – expert, Euronics, Amazon, MediaMarkt, Saturn & idealo
 
 Überwacht Geräte zyklisch (standardmäßig etwa alle 2 Stunden) bei **expert**, **Euronics/media@home**,
-**Amazon** (inkl. **Amazon Warehouse**), **MediaMarkt**, **Saturn** und im Preisvergleich **idealo** und schickt per [ntfy](https://ntfy.sh) einen **Dealalarm**, sobald ein Gerät zum vorher festgelegten
+**Amazon** (inkl. **Amazon Warehouse**), **MediaMarkt**, **Saturn** und im Preisvergleich **idealo** und schickt per Push, E-Mail, Telegram, [ntfy](https://ntfy.sh) und anderen Wegen einen **Dealalarm**, sobald ein Gerät zum vorher festgelegten
 Wunschpreis (oder günstiger) zu haben ist. Bedient wird alles über eine Weboberfläche. Das Programm ist in Rust geschrieben und ein einzelnes,
 kleines Binary (die Weboberfläche und die Händlerlisten sind eingebettet).
 
@@ -83,7 +83,8 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   - Tabelle „Alle Angebote“ mit dem günstigsten Angebot je Zustand und Verkäufer
   - nur **eine** Anfrage pro Prüfung, bewusst niedriges Tempo (Amazon blockt schnell, siehe Hinweise)
 - Zeitplan mit einstellbarem Intervall (Standard 120 Min.) und Zufallsabweichung (Standard ± 10 Min.)
-- ntfy mit eigenem Server, Topic, optionalem Access-Token und Priorität; Testnachricht-Button
+- Benachrichtigung per Web-Push, E-Mail (SMTP), Telegram, Gotify, Discord, Matrix, ntfy, Home Assistant oder eigenem Webhook,
+  beliebig kombinierbar; Testnachricht-Button zeigt das Ergebnis je Weg
 - Kein Benachrichtigungs-Spam: Pro Gerät und Shop gibt es einen Alarm, wenn der Wunschpreis erreicht wird.
   Ein weiterer kommt erst, wenn der Preis nochmals fällt oder zwischenzeitlich wieder über dem Wunschpreis lag.
 - **Ein Link, alle Shops:** Beim Anlegen sucht der Deal-Alarm das Gerät gleichzeitig in allen Shops und zeigt, was er
@@ -218,12 +219,27 @@ Hinweis „Offline“. Über eine reine Heimnetz-Adresse (`http://192.168.…`) 
 
 Einstellungen → **System → Sicherung herunterladen** speichert alle Geräte (mit Filialpreisen und Verlauf) und die
 Einstellungen als JSON-Datei. **Sicherung einspielen** stellt diesen Stand wieder her und ersetzt dabei alle aktuellen
-Geräte und Einstellungen (mit Rückfrage). Die Datei enthält auch die Zugangsdaten für ntfy und Home Assistant.
+Geräte und Einstellungen (mit Rückfrage). Die Datei enthält auch die Zugangsdaten aller Benachrichtigungswege.
 
 ## Benachrichtigungen einrichten
 
-Der Alarm geht an jeden eingerichteten Weg: ntfy, Home Assistant oder beide. Er gilt als zugestellt, sobald
-einer angenommen hat. Mit beiden Wegen kommt der Alarm auch dann an, wenn einer gestört ist.
+Der Alarm geht an jeden eingerichteten Weg. Er gilt als zugestellt, sobald einer angenommen hat. Mit zwei Wegen
+kommt der Alarm auch dann an, wenn einer gestört ist (z. B. Push und E-Mail). Ein Weg ist aus, solange seine
+Felder leer sind. **Testnachricht senden** probiert alle eingerichteten Wege und zeigt je Weg, ob es geklappt hat.
+
+| Weg | Was man braucht | kostenlos |
+|---|---|---|
+| Push direkt aufs Handy | nur HTTPS-Adresse der Oberfläche | ja |
+| E-Mail | SMTP-Zugang (z. B. Gmail, GMX, web.de, Posteo) | ja |
+| Telegram | Bot-Token und Chat-ID | ja |
+| Gotify | eigener Gotify-Server und App-Token | ja (selbst gehostet) |
+| Discord | Webhook-Adresse eines Kanals | ja |
+| Matrix | Homeserver, Raum-ID und Zugriffstoken | ja |
+| ntfy | Topic, optional eigener Server | ja |
+| Home Assistant | Companion-App und Token oder Webhook | ja |
+| Eigener Webhook | beliebige URL (n8n, Node-RED, IFTTT, Zapier …) | je nach Dienst |
+
+Passwörter und Tokens werden in der Oberfläche nur als `••••` angezeigt und nicht zurück an den Browser geschickt.
 
 ### Push direkt aufs Handy (ohne ntfy und Home Assistant)
 
@@ -271,6 +287,56 @@ Die Nachricht enthält einen Link zum Angebot (Antippen) und die Knöpfe „Zum 
 **Alternativ per Webhook:** Statt Dienst und Token eine Webhook-ID eintragen. Der Deal-Alarm schickt `title`,
 `message`, `url` und `app_url` an `/api/webhook/<ID>`; eine Automation mit Webhook-Auslöser kann damit beliebig
 weitermachen (z. B. Sprachausgabe, Licht), die Werte stehen in `trigger.json`.
+
+### E-Mail
+
+SMTP-Server, Port, Verschlüsselung, Benutzername, Passwort und Empfänger eintragen (mehrere Empfänger mit Komma).
+Absender leer lassen, dann wird der Benutzername genommen.
+
+| Anbieter | Server | Port | Verschlüsselung |
+|---|---|---|---|
+| Gmail | `smtp.gmail.com` | 587 | STARTTLS |
+| GMX | `mail.gmx.net` | 587 | STARTTLS |
+| web.de | `smtp.web.de` | 587 | STARTTLS |
+| Posteo | `posteo.de` | 465 | TLS |
+
+Bei Gmail ein **App-Passwort** anlegen (Google-Konto → Sicherheit → App-Passwörter, braucht Bestätigung in zwei
+Schritten). Bei GMX und web.de vorher in den Einstellungen „POP3/IMAP und SMTP“ freischalten.
+
+### Telegram
+
+1. In Telegram `@BotFather` öffnen, `/newbot` schicken, Namen vergeben und den **Token** kopieren.
+2. Dem neuen Bot einmal eine Nachricht schreiben (sonst darf er nicht antworten).
+3. Die eigene **Chat-ID** zeigt z. B. `@userinfobot`. Für eine Gruppe den Bot hinzufügen; Gruppen-IDs beginnen mit `-`.
+
+Die Nachricht hat Knöpfe „Zum Angebot“ und „Deal-Alarm öffnen“.
+
+### Gotify
+
+Selbst gehosteter Push-Dienst mit Android-App. Im Gotify-Webinterface unter **Apps** eine App anlegen und deren
+Token zusammen mit der Server-Adresse eintragen. Die Priorität richtet sich nach der ntfy-Priorität (× 2).
+
+### Discord
+
+Kanal-Einstellungen → **Integrationen → Webhooks → Neuer Webhook** → **Webhook-URL kopieren**. Die Adresse muss mit
+`https://` beginnen.
+
+### Matrix
+
+Homeserver (z. B. `https://matrix.org`), **Raum-ID** (Element: Raumeinstellungen → Erweitert, Form `!abc:server`)
+und ein **Zugriffstoken** eintragen. Am besten ein eigenes Konto für den Bot anlegen, es in den Raum einladen und
+dessen Token nehmen (Element: Einstellungen → Hilfe & Info → Zugriffstoken).
+
+### Eigener Webhook
+
+Der Deal-Alarm schickt per `POST` dieses JSON an die Adresse:
+
+```json
+{"title": "…", "message": "…", "url": "https://shop/angebot", "app_url": "https://deals.example.org",
+ "tags": ["moneybag"], "text": "Titel, Nachricht und Link in einem Text"}
+```
+
+`text` passt direkt für Slack- und Mattermost-Webhooks und andere Dienste, die nur ein Textfeld erwarten.
 
 ## Hinweise
 

@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod api;
+pub mod channels;
 pub mod checker;
 pub mod clientip;
 pub mod debug;
