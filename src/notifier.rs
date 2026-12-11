@@ -58,30 +58,18 @@ pub async fn send_push(client: &reqwest::Client, settings: &Settings, msg: &Mess
 }
 
 /// Sendet an alle eingerichteten Kanäle. Liefert eine kurze Beschreibung der Kanäle, die angenommen haben
-/// (z. B. „ntfy-ID abc123, Home Assistant notify.mobile_app_iphone“).
+/// (z. B. „ntfy-ID abc123, Telegram Nachricht 42“). Gelungen ist der Versand, sobald einer annimmt.
 pub async fn send(client: &reqwest::Client, settings: &Settings, msg: Message<'_>) -> Result<String, String> {
-    let (use_ntfy, use_ha, use_push) = (ntfy_configured(settings), ha_configured(settings), push_configured(settings));
-    if !use_ntfy && !use_ha && !use_push {
-        return Err("Kein Benachrichtigungskanal eingerichtet – Push, ntfy-Topic oder Home Assistant in den Einstellungen eintragen".into());
+    let channels: Vec<Channel> = Channel::ALL.iter().copied().filter(|c| c.configured(settings)).collect();
+    if channels.is_empty() {
+        return Err("Kein Benachrichtigungsweg eingerichtet – in den Einstellungen unter Benachrichtigungen z. B. Push, E-Mail, Telegram oder ntfy eintragen".into());
     }
     let mut ok = Vec::new();
     let mut errors = Vec::new();
-    if use_ntfy {
-        match send_ntfy(client, settings, &msg).await {
-            Ok(id) => ok.push(format!("ntfy-ID {id}")),
-            Err(e) => errors.push(format!("ntfy: {e}")),
-        }
-    }
-    if use_ha {
-        match send_home_assistant(client, settings, &msg).await {
-            Ok(target) => ok.push(format!("Home Assistant {target}")),
-            Err(e) => errors.push(format!("Home Assistant: {e}")),
-        }
-    }
-    if use_push {
-        match send_push(client, settings, &msg).await {
-            Ok(target) => ok.push(format!("Push {target}")),
-            Err(e) => errors.push(format!("Push: {e}")),
+    for channel in channels {
+        match channel.send(client, settings, &msg).await {
+            Ok(info) => ok.push(format!("{} {info}", channel.name())),
+            Err(e) => errors.push(format!("{}: {e}", channel.name())),
         }
     }
     if ok.is_empty() {
@@ -118,25 +106,83 @@ fn reach_error(base: &str, e: &reqwest::Error) -> String {
     format!("{base} nicht erreichbar: {why}")
 }
 
-/// Ein Kanal für die Testnachricht: ntfy, Home Assistant oder beide.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Ein Benachrichtigungsweg.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Channel {
+    Push,
     Ntfy,
     HomeAssistant,
-    Push,
+    Email,
+    Telegram,
+    Gotify,
+    Discord,
+    Matrix,
+    Webhook,
+}
+
+impl Channel {
+    pub const ALL: [Channel; 9] = [
+        Channel::Push,
+        Channel::Ntfy,
+        Channel::HomeAssistant,
+        Channel::Email,
+        Channel::Telegram,
+        Channel::Gotify,
+        Channel::Discord,
+        Channel::Matrix,
+        Channel::Webhook,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Channel::Push => "Push",
+            Channel::Ntfy => "ntfy",
+            Channel::HomeAssistant => "Home Assistant",
+            Channel::Email => "E-Mail",
+            Channel::Telegram => "Telegram",
+            Channel::Gotify => "Gotify",
+            Channel::Discord => "Discord",
+            Channel::Matrix => "Matrix",
+            Channel::Webhook => "Webhook",
+        }
+    }
+
+    pub fn configured(self, s: &Settings) -> bool {
+        use crate::channels as c;
+        match self {
+            Channel::Push => push_configured(s),
+            Channel::Ntfy => ntfy_configured(s),
+            Channel::HomeAssistant => ha_configured(s),
+            Channel::Email => c::email_configured(s),
+            Channel::Telegram => c::telegram_configured(s),
+            Channel::Gotify => c::gotify_configured(s),
+            Channel::Discord => c::discord_configured(s),
+            Channel::Matrix => c::matrix_configured(s),
+            Channel::Webhook => c::webhook_configured(s),
+        }
+    }
+
+    pub async fn send(self, client: &reqwest::Client, s: &Settings, msg: &Message<'_>) -> Result<String, String> {
+        use crate::channels as c;
+        match self {
+            Channel::Push => send_push(client, s, msg).await,
+            Channel::Ntfy => send_ntfy(client, s, msg).await.map(|id| format!("Nachricht {id}")),
+            Channel::HomeAssistant => send_home_assistant(client, s, msg).await,
+            Channel::Email => c::send_email(s, msg).await,
+            Channel::Telegram => c::send_telegram(client, s, msg).await,
+            Channel::Gotify => c::send_gotify(client, s, msg).await,
+            Channel::Discord => c::send_discord(client, s, msg).await,
+            Channel::Matrix => c::send_matrix(client, s, msg).await,
+            Channel::Webhook => c::send_webhook(client, s, msg).await,
+        }
+    }
 }
 
 /// Testnachricht über jeden eingerichteten Kanal einzeln: (Kanal, Ergebnis).
 pub async fn send_each(client: &reqwest::Client, settings: &Settings, msg: Message<'_>) -> Vec<(Channel, Result<String, String>)> {
     let mut out = Vec::new();
-    if ntfy_configured(settings) {
-        out.push((Channel::Ntfy, send_ntfy(client, settings, &msg).await.map(|id| format!("Nachricht {id}"))));
-    }
-    if ha_configured(settings) {
-        out.push((Channel::HomeAssistant, send_home_assistant(client, settings, &msg).await));
-    }
-    if push_configured(settings) {
-        out.push((Channel::Push, send_push(client, settings, &msg).await));
+    for channel in Channel::ALL.iter().copied().filter(|c| c.configured(settings)) {
+        out.push((channel, channel.send(client, settings, &msg).await));
     }
     out
 }
@@ -286,7 +332,7 @@ mod tests {
         let ok = serve(Router::new().route("/", post(|Json(v): Json<Value>| async move {
             Json(json!({"id": "abc123", "topic": v["topic"], "title": v["title"]}))
         }))).await;
-        assert_eq!(send(&client, &settings(ok), msg()).await.unwrap(), "ntfy-ID abc123");
+        assert_eq!(send(&client, &settings(ok), msg()).await.unwrap(), "ntfy Nachricht abc123");
 
         // 200 ohne ntfy-Antwort (z. B. Reverse-Proxy) ist kein Erfolg
         let proxy = serve(Router::new().route("/", post(|| async { "<html>hi</html>" }))).await;
@@ -318,7 +364,7 @@ mod tests {
         assert_eq!(sent["actions"][1]["url"], "https://deals.example/#geraet=w1");
 
         let no_topic = Settings { ntfy_topic: " ".into(), ..Default::default() };
-        assert!(send(&client, &no_topic, msg()).await.unwrap_err().contains("Kein Benachrichtigungskanal"));
+        assert!(send(&client, &no_topic, msg()).await.unwrap_err().contains("Kein Benachrichtigungsweg"));
     }
 
     async fn recording_server(status: u16) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>) {

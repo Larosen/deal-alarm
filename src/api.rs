@@ -76,6 +76,9 @@ async fn js_module(Path(name): Path<String>) -> Response {
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 const TOKEN_MASK: &str = "••••";
 
+/// Einstellungen mit Zugangsdaten: werden verdeckt angezeigt und bleiben beim Speichern von „••••“ unverändert.
+const SECRET_SETTINGS: &[&str] = &["ntfy_token", "ha_token", "smtp_password", "gotify_token", "telegram_token", "matrix_token", "discord_webhook"];
+
 #[derive(Clone)]
 pub struct AppState {
     pub storage: Arc<Storage>,
@@ -315,7 +318,7 @@ async fn json_body(request: Request) -> Result<Value, ApiError> {
 fn merge_settings(current: &Settings, body: &Value) -> Result<Settings, ApiError> {
     let mut merged = serde_json::to_value(current).unwrap();
     for (key, value) in body.as_object().into_iter().flatten() {
-        if (key == "ntfy_token" || key == "ha_token") && value == TOKEN_MASK {
+        if SECRET_SETTINGS.contains(&key.as_str()) && value == TOKEN_MASK {
             continue;
         }
         // Push-Anmeldungen nur über /api/push
@@ -412,11 +415,11 @@ async fn get_state_cached(State(app): State<AppState>, headers: axum::http::Head
 async fn get_state(State(app): State<AppState>) -> ApiResult {
     let state = app.storage.get_state_summary();
     let mut data = serde_json::to_value(&state).unwrap();
-    if !state.settings.ntfy_token.is_empty() {
-        data["settings"]["ntfy_token"] = json!(TOKEN_MASK);
-    }
-    if !state.settings.ha_token.is_empty() {
-        data["settings"]["ha_token"] = json!(TOKEN_MASK);
+    // Zugangsdaten nie an die Oberfläche: gesetzte Werte werden als „••••“ gezeigt
+    for key in SECRET_SETTINGS {
+        if data["settings"][key].as_str().is_some_and(|v| !v.is_empty()) {
+            data["settings"][key] = json!(TOKEN_MASK);
+        }
     }
     // Push-Anmeldungen ohne Adressen und Schlüssel: nur Bezeichnung und Datum
     data["settings"]["push_subscriptions"] = json!(state
@@ -667,16 +670,12 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
     let results = notifier::send_each(&app.client, &settings, message).await;
     crate::checker::remove_expired_push(&app.storage);
     if results.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Kein Benachrichtigungsweg eingerichtet – ntfy-Topic oder Home Assistant eintragen"}))).into_response());
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Kein Benachrichtigungsweg eingerichtet – z. B. Push, E-Mail, Telegram oder ntfy eintragen"}))).into_response());
     }
     let channels: Vec<Value> = results
         .iter()
         .map(|(channel, r)| {
-            let name = match channel {
-                notifier::Channel::Ntfy => "ntfy",
-                notifier::Channel::HomeAssistant => "Home Assistant",
-                notifier::Channel::Push => "Push",
-            };
+            let name = channel.name();
             if let Err(e) = r {
                 crate::warn!("Testnachricht über {name} fehlgeschlagen: {e}");
             }
@@ -1000,6 +999,21 @@ mod tests {
         call(&h.app, "PUT", "/api/settings", Some(json!({"ha_token": "••••"})), None).await;
         let saved = h.storage.get_settings();
         assert_eq!((saved.ha_url.as_str(), saved.ha_token.as_str()), ("http://10.0.0.5:8123", "ha_geheim"));
+        // Neue Kanäle: alle Geheimnisse maskiert, Maske ändert nichts, Port wird Zahl
+        let secrets = json!({"smtp_password": "pw", "gotify_token": "gt", "telegram_token": "123:abc",
+                             "matrix_token": "mx", "discord_webhook": "https://discord.com/api/webhooks/1/x",
+                             "telegram_chat_id": "42", "smtp_port": "465"});
+        call(&h.app, "PUT", "/api/settings", Some(secrets), None).await;
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        for key in ["smtp_password", "gotify_token", "telegram_token", "matrix_token", "discord_webhook"] {
+            assert_eq!(state["settings"][key], "••••", "{key}");
+        }
+        assert_eq!(state["settings"]["telegram_chat_id"], "42");
+        let masked: Value = SECRET_SETTINGS.iter().map(|k| (k.to_string(), json!("••••"))).collect::<serde_json::Map<_, _>>().into();
+        call(&h.app, "PUT", "/api/settings", Some(masked), None).await;
+        let saved = h.storage.get_settings();
+        assert_eq!((saved.smtp_password.as_str(), saved.telegram_token.as_str(), saved.discord_webhook.as_str(), saved.smtp_port),
+                   ("pw", "123:abc", "https://discord.com/api/webhooks/1/x", 465));
         // Quellen ganz aus: Liste bleibt Liste, Text wird aufgeteilt
         call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": ["idealo", " "]})), None).await;
         assert_eq!(h.storage.get_settings().disabled_sources, vec!["idealo".to_string()]);
