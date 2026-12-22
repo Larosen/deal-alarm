@@ -184,13 +184,22 @@ pub async fn check_shop(
             new_state = Some(StoreState::default());
             ShopResult { suggestion, ..ShopResult::error(message) }
         }
+        Err(CheckError::RateLimited(message)) if previous.as_ref().is_some_and(|p| p.error.is_none() && p.price.is_some()) => {
+            // Gesperrt, aber ein gültiger Preis liegt vor: diesen mit seinem Zeitstempel weiter zeigen (Prüfbericht B7).
+            // Kein neuer Verlaufseintrag und kein Alarm aus dem alten Preis.
+            crate::warn!("{label} · {name}: {message} – letzter Preis bleibt stehen");
+            let kept = ShopResult { blocked: Some(message), ..previous.clone().unwrap_or_default() };
+            storage.save_result(&watch.id, shop, kept.clone(), None, None);
+            return kept;
+        }
         Err(error) => {
             // einzelne Shopfehler sollen den Lauf nicht abbrechen; bisher Gesammeltes bleibt erhalten
             crate::warn!("{label} · {name}: Fehler – {error}");
             if matches!(error, CheckError::Other(_)) && record_health(shop, true) {
                 health_error = Some(error.message().to_string());
             }
-            ShopResult::error(error.message())
+            let blocked = matches!(error, CheckError::RateLimited(_)).then(|| error.message().to_string());
+            ShopResult { blocked, ..ShopResult::error(error.message()) }
         }
     };
     result.checked_at = now_iso();
@@ -262,6 +271,8 @@ pub async fn check_shop(
 struct WorkerState {
     queue: VecDeque<String>,
     current: Option<String>,
+    /// Geräte, die in diesem Lauf nach einer Sperre schon einmal neu eingereiht wurden
+    retried: std::collections::HashSet<String>,
 }
 
 /// Warteschlange einer Quelle – unabhängig von den anderen Quellen.
@@ -347,28 +358,45 @@ impl Engine {
                         let id = id.clone();
                         tokio::spawn(async move { engine.run_one(&source, &id).await })
                     };
-                    if let Err(error) = run.await {
-                        crate::error!("{}: Prüfung abgebrochen ({error})", source.label());
-                    }
+                    let blocked = match run.await {
+                        Ok(blocked) => blocked,
+                        Err(error) => {
+                            crate::error!("{}: Prüfung abgebrochen ({error})", source.label());
+                            false
+                        }
+                    };
                     activity::clear_progress(source.id());
-                    worker.state.lock().unwrap().current = None;
+                    {
+                        let mut s = worker.state.lock().unwrap();
+                        s.current = None;
+                        // Gesperrt: einmal je Lauf ans Ende der Warteschlange – bis dahin hat sich der Shop oft beruhigt
+                        if blocked && !s.queue.contains(&id) && s.retried.insert(id.clone()) {
+                            crate::info!("{}: Gerät wird später in diesem Lauf erneut geprüft", source.label());
+                            s.queue.push_back(id.clone());
+                        }
+                        if s.queue.is_empty() {
+                            s.retried.clear();
+                        }
+                    }
                     engine.finish_if_idle();
                 }
             });
         }
     }
 
-    async fn run_one(&self, source: &Arc<dyn Source>, id: &str) {
-        let Some(watch) = self.storage.get_watch(id) else { return };
+    /// Prüft ein Gerät bei einer Quelle; `true`, wenn die Quelle gesperrt/gedrosselt hat.
+    async fn run_one(&self, source: &Arc<dyn Source>, id: &str) -> bool {
+        let Some(watch) = self.storage.get_watch(id) else { return false };
         if !source.is_active(&watch) || !self.storage.get_settings().source_on(source.id()) {
-            return;
+            return false;
         }
         activity::set_progress(
             source.id(),
             json!({"watch_id": watch.id, "watch_name": watch.name, "started": now_iso(), "done": 0, "planned": Value::Null}),
         );
         let settings = self.storage.get_settings();
-        check_shop(&self.storage, &self.client, source, watch, &settings).await;
+        let result = check_shop(&self.storage, &self.client, source, watch, &settings).await;
+        result.blocked.is_some()
     }
 
     fn finish_if_idle(&self) {
@@ -796,6 +824,71 @@ mod tests {
         assert_eq!(saved.results["fake"].price, Some(80.0));
         assert_eq!(saved.history.len(), 1);
         assert!(!saved.results["fake"].checked_at.is_empty());
+    }
+
+    /// Erste Prüfung liefert einen Preis, danach sperrt der Shop.
+    struct Blocky {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Source for Blocky {
+        fn id(&self) -> &'static str {
+            "blocky"
+        }
+        fn label(&self) -> &'static str {
+            "Blocky"
+        }
+        fn query_label(&self) -> &'static str {
+            ""
+        }
+        fn query_placeholder(&self) -> &'static str {
+            ""
+        }
+        fn options(&self) -> Vec<OptionDef> {
+            vec![]
+        }
+        async fn check(&self, _w: &Watch, _s: &Settings, _st: StoreState, _p: &mut ScanReporter) -> Result<(ShopResult, StoreState), CheckError> {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return Ok((ShopResult { price: Some(120.0), available: true, ..Default::default() }, StoreState::default()));
+            }
+            Err(CheckError::RateLimited("Blocky blockiert (HTTP 503)".into()))
+        }
+        fn filter_offers(&self, offers: Vec<Offer>, _: &Watch, _: &Settings, _: Option<crate::model::Coords>) -> Vec<Offer> {
+            offers
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_check_keeps_last_price_and_retries_once_in_the_same_run() {
+        // Prüfbericht B7
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Arc::new(Storage::open(dir.path()).unwrap());
+        let mut w = Watch { name: "SSD".into(), target_price: 100.0, ..Default::default() };
+        w.sources.insert("blocky".into(), SourceConfig { enabled: true, query: "x".into(), ..Default::default() });
+        let w = storage.add_watch(w);
+        let blocky = Arc::new(Blocky { calls: Default::default() });
+        let source: Arc<dyn Source> = blocky.clone();
+        let first = check_shop(&storage, &reqwest::Client::new(), &source, storage.get_watch(&w.id).unwrap(), &storage.get_settings()).await;
+        assert_eq!(first.price, Some(120.0));
+        let blocked = check_shop(&storage, &reqwest::Client::new(), &source, storage.get_watch(&w.id).unwrap(), &storage.get_settings()).await;
+        assert_eq!((blocked.price, blocked.checked_at.as_str(), blocked.error.is_none()), (Some(120.0), first.checked_at.as_str(), true));
+        assert!(blocked.blocked.as_deref().unwrap().contains("503"));
+        let saved = storage.get_watch(&w.id).unwrap();
+        assert_eq!((saved.results["blocky"].price, saved.history.len()), (Some(120.0), 1), "kein Verlaufseintrag aus dem alten Preis");
+
+        // Im Lauf: gesperrt -> einmal ans Ende der Warteschlange, nicht öfter
+        let engine = Engine::with_sources(storage.clone(), vec![source]);
+        engine.start_workers();
+        assert!(engine.run_all(Some(&w.id)));
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if !engine.is_running() {
+                break;
+            }
+        }
+        assert!(!engine.is_running());
+        assert_eq!(blocky.calls.load(std::sync::atomic::Ordering::SeqCst), 4, "2 vorher + 1 Prüfung + 1 Wiederholung");
     }
 
     #[tokio::test]

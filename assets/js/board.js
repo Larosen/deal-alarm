@@ -99,6 +99,8 @@ export function cellState(w, shop) {
     const filtered = /passt zu den filtern|keine passt/i.test(r.detail || "");
     return { cls: "none", main: "–", sub: shop === "mydealz" ? "kein Deal" : filtered ? "gefiltert" : "nicht verfügbar", queued };
   }
+  // Zuletzt gesperrt: letzter gültiger Preis mit seinem Stand (Prüfbericht B7)
+  if (r.blocked) return { cls: "stale", main: fmtNum(r.price), sub: `gesperrt · Stand ${when(r.checked_at)}`, price: r.price, queued };
   return { cls: r.is_deal ? "hit" : "", main: fmtNum(r.price), sub: whereShort(shop, r), price: r.price, queued };
 }
 
@@ -408,6 +410,7 @@ export function renderDetail(w, columns, best) {
     else if (!r) msg = "Noch nicht geprüft";
     else msg = r.error || r.detail || "";
     if (r && r.checked_at && c.cls !== "run") msg += ` (geprüft ${when(r.checked_at)})`;
+    if (r && r.blocked && !r.error) msg += `. Letzte Prüfung gesperrt (${r.blocked}), Preis vom letzten gültigen Stand`;
     if (r && r.notify_error) msg += `. Benachrichtigung fehlgeschlagen: ${r.notify_error}`;
     text.textContent = msg;
     li.append(nameEl, price, text);

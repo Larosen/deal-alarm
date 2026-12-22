@@ -124,6 +124,7 @@ export function renderStores() {
         else td.textContent = text;
         if (r.pickup) td.append(Object.assign(document.createElement("span"), { className: "tag tag-pickup", textContent: "Abholung, ohne Versand" }));
         if (r === best && !isDeal(r)) td.append(Object.assign(document.createElement("span"), { className: "tag tag-best", textContent: "günstigste" }));
+        if (r.pickup_only) td.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "nur Abholung, kein Versand" }));
         if (r.on_display) td.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "Ausstellungsstück" }));
         if (r.stale) td.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "veraltet" }));
       } else td.textContent = text;
