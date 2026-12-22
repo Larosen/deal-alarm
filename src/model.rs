@@ -41,6 +41,9 @@ pub struct Offer {
     /// Abholung in einer Filiale im Abhol-Umkreis: Gesamtpreis ohne Versand (siehe scan::apply_pickup)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pickup: bool,
+    /// Markt bietet das Angebot nur zum Kauf vor Ort bzw. zur Abholung an, ohne Versand (Prüfbericht B8)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pickup_only: bool,
 }
 
 impl Offer {
@@ -127,6 +130,9 @@ pub struct ShopResult {
     pub notified_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notify_error: Option<String>,
+    /// Letzte Prüfung wurde gesperrt/gedrosselt; Preis und `checked_at` sind vom letzten gültigen Stand (Prüfbericht B7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 impl ShopResult {

@@ -514,3 +514,4 @@ fieldset[hidden] { display: none; }
 .warn-box p { margin: 4px 0; }
 .warn-box[hidden] { display: none; }
 .status .st.warn { color: #ffab70; font-weight: 600; }
+.shoplist li.stale .s-price { font-style: italic; color: var(--muted); }

@@ -431,6 +431,20 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
             data["settings"][key] = json!(TOKEN_MASK);
         }
     }
+    // Ganz ausgeschaltete Quellen (Prüfbericht B9): kein alter Fehlertext oder Preis mehr, sondern „ausgeschaltet“
+    for watch in data["watches"].as_array_mut().into_iter().flatten() {
+        for source in &state.settings.disabled_sources {
+            if let Some(r) = watch["results"].get_mut(source.as_str()).and_then(Value::as_object_mut) {
+                r.remove("error");
+                r.remove("suggestion");
+                r.insert("price".into(), Value::Null);
+                r.insert("available".into(), json!(false));
+                r.insert("is_deal".into(), json!(false));
+                r.insert("detail".into(), json!("In den Einstellungen ausgeschaltet"));
+                r.insert("disabled".into(), json!(true));
+            }
+        }
+    }
     // Push-Anmeldungen ohne Adressen und Schlüssel: nur Bezeichnung und Datum
     data["settings"]["push_subscriptions"] = json!(state
         .settings
@@ -1049,6 +1063,14 @@ mod tests {
         // Quellen ganz aus: Liste bleibt Liste, Text wird aufgeteilt
         call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": ["idealo", " "]})), None).await;
         assert_eq!(h.storage.get_settings().disabled_sources, vec!["idealo".to_string()]);
+        // alter Fehler der ausgeschalteten Quelle erscheint nicht mehr
+        let id = h.storage.add_watch(Watch { name: "TV".into(), ..Default::default() }).id;
+        h.storage.update_watch(&id, |w| {
+            w.results.insert("idealo".into(), crate::model::ShopResult::error("idealo blockiert (HTTP 403)"));
+        });
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        let r = state["watches"].as_array().unwrap().iter().find(|w| w["id"] == json!(id)).unwrap()["results"]["idealo"].clone();
+        assert!(r.get("error").is_none() && r["disabled"] == json!(true) && r["detail"] == "In den Einstellungen ausgeschaltet", "{r}");
         assert!(!h.storage.get_settings().source_on("idealo") && h.storage.get_settings().source_on("expert"));
         call(&h.app, "PUT", "/api/settings", Some(json!({"disabled_sources": "idealo, mydealz"})), None).await;
         assert_eq!(h.storage.get_settings().disabled_sources, vec!["idealo".to_string(), "mydealz".to_string()]);

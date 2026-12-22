@@ -297,6 +297,24 @@ pub struct Product {
     pub available: bool,
     pub ean: String,
     pub url: String,
+    /// nur Kauf vor Ort/Abholung, kein Versand
+    pub pickup_only: bool,
+}
+
+/// Bietet die Seite das Produkt nur zur Abholung bzw. zum Kauf im Markt an? Strukturierte Angabe
+/// (`InStoreOnly`, Lieferart nur `OnSitePickup`) oder ein eindeutiger Hinweistext.
+pub fn is_pickup_only(page: &str, offers: &Value) -> bool {
+    let availability = value_text(&offers["availability"]);
+    if availability.contains("InStoreOnly") {
+        return true;
+    }
+    let methods = offers["availableDeliveryMethod"].to_string();
+    if methods.contains("OnSitePickup") && !["ParcelService", "DeliveryModeMail", "DeliveryModeFreight", "DeliveryModeOwnFleet"].iter().any(|m| methods.contains(m)) {
+        return true;
+    }
+    static TEXT: OnceLock<Regex> = OnceLock::new();
+    re(&TEXT, r"(?i)nur\s+(?:zur\s+|als\s+)?abholung|ausschlie(?:ß|ss)lich\s+(?:zur\s+)?abholung|nur\s+im\s+markt\s+(?:erhältlich|verfügbar|kaufen)|nur\s+vor\s+ort\s+(?:erhältlich|kaufen|verfügbar)|kein\s+versand\s+möglich|versand\s+nicht\s+möglich|nicht\s+versandfähig")
+        .is_match(page)
 }
 
 fn value_text(v: &Value) -> String {
@@ -339,6 +357,7 @@ pub fn parse_product_page(page: &str, url: &str) -> Option<Product> {
             available: price.is_some() && !re(&OOS, r"(?i)OutOfStock|Discontinued|SoldOut").is_match(&availability),
             ean,
             url: offers["url"].as_str().filter(|u| !u.is_empty()).unwrap_or(url).to_string(),
+            pickup_only: is_pickup_only(page, &offers),
         });
     }
 
@@ -357,6 +376,7 @@ pub fn parse_product_page(page: &str, url: &str) -> Option<Product> {
         available: !re(&OOS_META, r"(?i)out ?of ?stock|oos|nicht").is_match(&availability),
         ean: meta.get("gtin13").or(meta.get("product:ean")).cloned().unwrap_or_default(),
         url: url.to_string(),
+        pickup_only: is_pickup_only(page, &Value::Null),
     })
 }
 
@@ -471,10 +491,24 @@ fn to_offer(product: Option<&Product>) -> Option<Offer> {
         price,
         shipping: None, // Versandkosten stehen nicht in den Produktdaten
         total_price: price,
-        availability: Some("verfügbar".into()),
+        availability: Some(if product.pickup_only { "nur Abholung im Markt" } else { "verfügbar" }.into()),
         title: Some(product.title.clone()),
+        pickup_only: product.pickup_only,
         ..Default::default()
     })
+}
+
+/// Option „Nur versandfähig oder im Umkreis“: Angebote nur zur Abholung zählen nur, wenn der Markt im
+/// Abhol-Umkreis der eigenen PLZ liegt (Prüfbericht B8). Ohne PLZ oder Umkreis fallen sie heraus.
+fn shippable_or_nearby(offers: Vec<Offer>, watch: &Watch, settings: &Settings) -> Vec<Offer> {
+    if !watch.source("euronics").opt_bool("shippable_or_nearby", false) {
+        return offers;
+    }
+    let radius = settings.pickup_km.max(0) as f64;
+    offers
+        .into_iter()
+        .filter(|o| !o.pickup_only || (radius > 0.0 && o.distance_km.is_some_and(|d| d as f64 <= radius)))
+        .collect()
 }
 
 impl Euronics {
@@ -868,6 +902,11 @@ impl Source for Euronics {
         vec![
             OptionDef::bool("all_stores", "Alle Märkte einzeln durchsuchen (nicht nur den Onlineshop)", true),
             OptionDef::number("max_distance", "Umkreis um deine PLZ (km, 0 = ganz Deutschland)", 0.0),
+            OptionDef::bool(
+                "shippable_or_nearby",
+                "Nur versandfähig oder im Umkreis (Märkte ohne Versand nur im Abhol-Umkreis der Einstellungen)",
+                false,
+            ),
         ]
     }
 
@@ -889,6 +928,10 @@ impl Source for Euronics {
 
     fn offer_url(&self, _state: &StoreState, _store_id: &str) -> Option<String> {
         None
+    }
+
+    fn filter_offers(&self, offers: Vec<Offer>, watch: &Watch, settings: &Settings, _user_coords: Option<Coords>) -> Vec<Offer> {
+        shippable_or_nearby(offers, watch, settings)
     }
 
     async fn locate(&self, watch: &Watch, settings: &Settings) -> Result<Option<Located>, String> {
@@ -980,11 +1023,11 @@ impl Source for Euronics {
         let policy = scan::ScanPolicy { budget, skip_no_offer_hours: skip_hours, refresh_hours: settings.refresh_hours() };
         let (mut state, stats) = scan::run_with(&stores, state, fetch, policy, HOSTS.len(), Some(progress), |_| true).await;
 
-        let offers = scan::fresh_offers(&state, settings.price_max_age_hours.max(1) as f64);
+        let offers = shippable_or_nearby(scan::fresh_offers(&state, settings.price_max_age_hours.max(1) as f64), watch, settings);
         let best = offers.first();
         let title = offers.iter().find_map(|o| o.title.clone().filter(|t| !t.is_empty())).or_else(|| state.meta_str("title").map(str::to_string)).unwrap_or_default();
         let detail = match best {
-            Some(b) => format!("{}{}", b.store_name.clone().unwrap_or_default(), if offers.len() > 1 { format!(", {} Märkte mit Angebot", offers.len()) } else { String::new() }),
+            Some(b) => format!("{}{}{}", b.store_name.clone().unwrap_or_default(), if b.pickup_only { " (nur Abholung)" } else { "" }, if offers.len() > 1 { format!(", {} Märkte mit Angebot", offers.len()) } else { String::new() }),
             None => "In keinem Markt verfügbar".into(),
         };
         let detail = scan::quick_note(detail, &stats);
@@ -1043,6 +1086,40 @@ mod tests {
         assert_eq!(product.price, Some(219.0));
         assert!(product.available);
         assert_eq!(product.ean, "0195950543742");
+    }
+
+    #[test]
+    fn recognises_pickup_only_offers_and_filters_them_on_request() {
+        // Prüfbericht B8: Markt bietet nur Kauf vor Ort und Abholung
+        let ld = |extra: Value| {
+            let mut offers = json!({"@type": "Offer", "price": "2299.00", "availability": "https://schema.org/InStock"});
+            offers.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            jsonld_page(json!({"@type": "Product", "name": "Sony BRAVIA 9 II", "offers": offers}))
+        };
+        assert!(parse_product_page(&ld(json!({"availability": "https://schema.org/InStoreOnly"})), "u").unwrap().pickup_only);
+        assert!(parse_product_page(&ld(json!({"availableDeliveryMethod": "http://purl.org/goodrelations/v1#DeliveryModePickUp OnSitePickup"})), "u").unwrap().pickup_only);
+        let text = ld(json!({})).replace("</html>", "<p>Dieser Artikel ist nur zur Abholung im Markt erhältlich.</p></html>");
+        let product = parse_product_page(&text, "u").unwrap();
+        assert!(product.pickup_only);
+        let offer = to_offer(Some(&product)).unwrap();
+        assert_eq!((offer.pickup_only, offer.availability.as_deref()), (true, Some("nur Abholung im Markt")));
+        // versandfähig bleibt versandfähig
+        let both = ld(json!({"availableDeliveryMethod": ["OnSitePickup", "ParcelService"]}));
+        assert!(!parse_product_page(&both, "u").unwrap().pickup_only);
+        assert!(!parse_product_page(&ld(json!({})), "u").unwrap().pickup_only);
+
+        // Option „Nur versandfähig oder im Umkreis“
+        let far = Offer { distance_km: Some(180), ..offer.clone() };
+        let near = Offer { distance_km: Some(12), ..offer.clone() };
+        let shipped = Offer::simple(3299.0);
+        let mut w = Watch::default();
+        let settings = Settings { pickup_km: 30, ..Default::default() };
+        assert_eq!(shippable_or_nearby(vec![far.clone(), near.clone(), shipped.clone()], &w, &settings).len(), 3, "Option aus: alles bleibt");
+        w.sources.insert("euronics".into(), SourceConfig { enabled: true, options: json!({"shippable_or_nearby": true}).as_object().unwrap().clone(), ..Default::default() });
+        let kept = shippable_or_nearby(vec![far.clone(), near.clone(), shipped.clone()], &w, &settings);
+        assert_eq!(kept.iter().map(|o| o.distance_km).collect::<Vec<_>>(), vec![Some(12), None]);
+        let no_radius = Settings { pickup_km: 0, ..Default::default() };
+        assert_eq!(shippable_or_nearby(vec![far, near, shipped], &w, &no_radius).len(), 1, "ohne Umkreis nur Versand");
     }
 
     #[test]
