@@ -24,6 +24,9 @@ export function render() {
     const next = state.settings.scheduler_enabled ? `nächste ${when(sch.next_run)}` : "Automatik aus";
     status.replaceChildren(...[`Zuletzt geprüft ${when(sch.last_end)}`, next].map((t) => Object.assign(document.createElement("span"), { className: "st", textContent: t })));
   }
+  if (sch.warnings?.length) {
+    status.append(Object.assign(document.createElement("span"), { className: "st warn", textContent: "Zeitplan prüfen (Einstellungen)", title: sch.warnings.join("\n") }));
+  }
 
   status.title = status.textContent;
   renderBoard();

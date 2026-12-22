@@ -166,6 +166,32 @@ impl Settings {
         // unter einer Stunde lohnt die Schnellprüfung nicht: dann jedes Mal alle Filialen
         if hours < 1.0 { 0.0 } else { hours }
     }
+
+    /// Hinweise, wenn Intervall, Preisgültigkeit und Schnellprüfung nicht zusammenpassen.
+    pub fn schedule_warnings(&self) -> Vec<String> {
+        let mut out = vec![];
+        let max_age = self.price_max_age_hours.max(1);
+        let gap_hours = (self.interval_minutes.clamp(15, MAX_INTERVAL_MINUTES) + self.jitter_minutes.clamp(0, MAX_INTERVAL_MINUTES)) as f64 / 60.0;
+        if gap_hours > max_age as f64 {
+            out.push(format!(
+                "Zwischen zwei Prüfungen liegen bis zu {} Stunden, Filialpreise gelten aber nur {max_age} Stunden – \
+                 dazwischen gibt es keine gültigen Preise. Intervall verkürzen oder Preise länger gelten lassen.",
+                fmt_hours(gap_hours)
+            ));
+        }
+        if self.full_scan_hours > 0 && self.refresh_hours() == 0.0 {
+            let fits = ((max_age as f64 * 0.9 - self.full_scan_hours.min(max_age) as f64) * 60.0 - self.jitter_minutes.max(0) as f64).floor();
+            let hint = if fits >= 15.0 { format!(" Bei höchstens {fits:.0} Minuten Intervall wirkt sie wie eingestellt ({} Std.).", self.full_scan_hours.min(max_age)) } else { String::new() };
+            out.push(format!(
+                "Die Schnellprüfung ist bei diesem Intervall aus: Jeder Lauf fragt alle Filialen ab und dauert entsprechend lange.{hint}"
+            ));
+        }
+        out
+    }
+}
+
+fn fmt_hours(h: f64) -> String {
+    if (h - h.round()).abs() < 0.05 { format!("{:.0}", h) } else { format!("{:.1}", h).replace('.', ",") }
 }
 
 impl Default for Settings {
@@ -645,6 +671,23 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
         assert!(text.contains("\"A\"") && !text.contains("\n  "), "kompakt gespeichert");
         assert_eq!(Storage::open(dir.path()).unwrap().list_watches().len(), 1);
+    }
+
+    #[test]
+    fn warns_when_interval_defeats_quick_scan_and_price_validity() {
+        // Prüfbericht B2: 1800 Min. Intervall, 24 Std. Gültigkeit, Schnellprüfung 12 Std.
+        let bad = Settings { interval_minutes: 1800, jitter_minutes: 10, price_max_age_hours: 24, full_scan_hours: 12, ..Default::default() };
+        assert_eq!(bad.refresh_hours(), 0.0);
+        let w = bad.schedule_warnings();
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[0].contains("30,2 Stunden") && w[0].contains("24 Stunden"), "{}", w[0]);
+        assert!(w[1].contains("Schnellprüfung") && w[1].contains("566 Minuten") && w[1].contains("(12 Std.)"), "{}", w[1]);
+        // mit dem empfohlenen Wert passt alles
+        let ok = Settings { interval_minutes: 480, ..bad.clone() };
+        assert!(ok.refresh_hours() >= 1.0 && ok.schedule_warnings().is_empty(), "{:?}", ok.schedule_warnings());
+        // Schnellprüfung absichtlich aus: keine Warnung dazu
+        assert!(Settings { full_scan_hours: 0, interval_minutes: 480, ..bad }.schedule_warnings().is_empty());
+        assert!(Settings::default().schedule_warnings().is_empty());
     }
 
     #[test]

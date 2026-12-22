@@ -293,6 +293,23 @@ impl Source for MediaSaturn {
         input.contains(self.host) && is_product_url(input)
     }
 
+    /// Freitextsuche beim Anlegen (Prüfbericht B6: führt Geräte, die expert nicht hat). Die EAN steht erst
+    /// auf der Produktseite; sie wird beim Übernehmen des Treffers über [`Source::identify`] gelesen.
+    async fn search(&self, term: &str) -> Option<Result<Vec<super::Hit>, String>> {
+        let limiter = ratelimit::get_limiter(&format!("www.{}", self.host), 10.0, 1.0);
+        Some(
+            MediaSaturn::search(self, &limiter, term)
+                .await
+                .map(|hits| {
+                    hits.into_iter()
+                        .filter(|h| !h.name.is_empty())
+                        .map(|h| super::Hit { title: h.name, ean: String::new(), query: self.rebase(&h.url), source: self.id.into(), price: h.price })
+                        .collect()
+                })
+                .map_err(|e| e.message().to_string()),
+        )
+    }
+
     async fn identify(&self, input: &str) -> Result<Identity, ResolveError> {
         let url = input.trim().split(['?', '#']).next().unwrap_or("").to_string();
         let limiter = ratelimit::get_limiter(&format!("www.{}", self.host), 10.0, 1.0);
@@ -477,6 +494,17 @@ mod tests {
         let hit = mm.locate(&watch("", TV_EAN, TV_NAME), &settings()).await.unwrap().unwrap();
         assert_eq!(hit.confidence, Confidence::Ean);
         assert!(mm.matches_input(&format!("https://www.mediamarkt.de{TV_URL_PATH}")) && !mm.matches_input("https://www.saturn.de/de/product/_x-1.html"));
+    }
+
+    #[tokio::test]
+    async fn free_text_search_offers_hits_for_new_devices() {
+        // Prüfbericht B6: Freitextsuche beim Anlegen auch über MediaMarkt
+        let base = serve().await;
+        let mm = MediaSaturn::new("mediamarkt", "MediaMarkt", "mediamarkt.de", &base);
+        let hits = Source::search(&mm, TV_NAME).await.expect("MediaMarkt bietet Suche").unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.source == "mediamarkt" && h.query.starts_with(&base)), "{hits:?}");
+        assert!(hits.iter().any(|h| h.query.ends_with(TV_URL_PATH) && h.price == Some(1699.0)), "{hits:?}");
     }
 
     #[tokio::test]

@@ -218,6 +218,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/logs", get(logs))
         .route("/api/test-notify", post(test_notify))
         .route("/api/euronics/stores/preview", post(euronics_preview))
+        .route("/api/settings/check", post(check_settings))
         .route("/api/article/resolve", get(resolve_article))
         .route("/api/article/locate", get(locate_article))
         .route("/api/whoami", get(whoami))
@@ -351,6 +352,15 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
                 "Die Modellreihe „{family}“ ist zu kurz – bitte mit Größe angeben, z. B. OLED65G6 oder GQ65S95H"
             )));
         }
+        // Reihe muss das Gerät selbst treffen (Prüfbericht B4: 980 PRO beim Gerät 990 PRO), sonst wird nach dem
+        // falschen Modell gesucht. Gerätenamen ohne Modellnummer („Fernseher Wohnzimmer“) lassen sich nicht prüfen.
+        let name_has_model = watch.name.split(|c: char| !c.is_alphanumeric()).any(|w| w.len() >= 3 && w.chars().any(|c| c.is_ascii_digit()));
+        if !family.is_empty() && name_has_model && !shops::family::matches(&family, &watch.name) {
+            return Err(ApiError::bad(format!(
+                "Die Modellreihe „{family}“ passt nicht zum Gerätenamen „{}“ – bitte prüfen (z. B. Größe oder Modellnummer)",
+                watch.name
+            )));
+        }
         watch.family = family;
     }
     if let Some(v) = body.get("target_price") {
@@ -429,6 +439,7 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
         .map(|p| json!({"label": p.label_or_host(), "created": p.created}))
         .collect::<Vec<_>>());
     data["scheduler"]["running"] = json!(app.engine.is_running());
+    data["scheduler"]["warnings"] = json!(state.settings.schedule_warnings());
     data["build"] = crate::util::build_info();
     data["activity"] = app.engine.status();
     data["limiters"] = json!(ratelimit::snapshots());
@@ -686,6 +697,19 @@ async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Respons
 }
 
 /// Zeigt, welche Märkte mit den eingegebenen Einstellungen geprüft würden.
+/// Hinweise zu Zeitplan-Werten aus dem noch nicht gespeicherten Formular (`{settings: {...}}`).
+async fn check_settings(State(app): State<AppState>, request: Request) -> ApiResult {
+    let body = json_body(request).await?;
+    let mut overrides = Map::new();
+    for key in ["interval_minutes", "jitter_minutes", "price_max_age_hours", "full_scan_hours"] {
+        if let Some(v) = body.get("settings").and_then(|s| s.get(key)) {
+            overrides.insert(key.to_string(), v.clone());
+        }
+    }
+    let settings = merge_settings(&app.storage.get_settings(), &Value::Object(overrides))?;
+    Ok(Json(json!({"warnings": settings.schedule_warnings(), "refresh_hours": settings.refresh_hours()})))
+}
+
 async fn euronics_preview(State(app): State<AppState>, request: Request) -> ApiResult {
     let body = json_body(request).await?;
     let mut overrides = Map::new();
@@ -733,12 +757,20 @@ async fn resolve_article(Query(q): Query<HashMap<String, String>>) -> ApiResult 
     let sources = shops::all();
     let origin = sources.iter().find(|s| s.matches_input(&query));
     let Some(origin) = origin else {
-        // Freitext: erste Quelle mit Suche
+        // Freitext: Quellen mit Suche der Reihe nach, bis eine etwas findet (Prüfbericht B6: expert führt
+        // nicht alles). Eine gestörte Quelle bricht die Suche nicht ab.
+        let mut errors = vec![];
         for source in sources {
-            if let Some(result) = source.search(&query).await {
-                let hits = result.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("Suche fehlgeschlagen: {e}")))?;
-                return Ok(Json(json!({"results": dedupe_hits(hits).into_iter().take(10).collect::<Vec<_>>()})));
+            match source.search(&query).await {
+                Some(Ok(hits)) if !hits.is_empty() => {
+                    return Ok(Json(json!({"results": dedupe_hits(hits).into_iter().take(10).collect::<Vec<_>>()})));
+                }
+                Some(Err(e)) => errors.push(format!("{}: {e}", source.label())),
+                _ => {}
             }
+        }
+        if !errors.is_empty() {
+            return Err(ApiError(StatusCode::BAD_GATEWAY, format!("Suche fehlgeschlagen – {}", errors.join("; "))));
         }
         return Ok(Json(json!({"results": []})));
     };
@@ -1130,6 +1162,12 @@ mod tests {
         assert_eq!(h.storage.get_watch(&id).unwrap().family, "OLED65G6");
         let (status, err) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": "G6"})), None).await;
         assert_eq!(status, 400, "{err}");
+        // Reihe trifft das eigene Gerät nicht (Prüfbericht B4): Hinweis statt falscher Suche
+        let (status, err) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"name": "LG OLED65G68LW", "family": "OLED55G6"})), None).await;
+        assert_eq!(status, 400, "{err}");
+        assert!(err["error"].as_str().unwrap_or_default().contains("passt nicht zum Gerätenamen"), "{err}");
+        let (status, err) = call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": "OLED65G6"})), None).await;
+        assert_eq!(status, 200, "{err}");
         call(&h.app, "PUT", &format!("/api/watches/{id}"), Some(json!({"family": ""})), None).await;
         assert_eq!(h.storage.get_watch(&id).unwrap().family, "");
     }

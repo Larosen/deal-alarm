@@ -44,32 +44,31 @@ fn sel(css: &str) -> Selector {
     Selector::parse(css).expect("CSS-Selektor")
 }
 
-/// Deals einer Suchergebnisseite.
+/// Deals einer Suchergebnisseite. Jeder Deal steckt als JSON in einem `data-vue3`-Attribut mit `props.thread`
+/// (Stand 12/2026 in `div[id^="threadCard_"]`, früher in `article[id^="thread_"]`). Gesucht wird deshalb in allen
+/// `data-vue3`-Elementen, unabhängig vom umgebenden Element; doppelte Threads zählen einmal.
 pub fn parse_deals(page: &str, base: &str) -> Vec<Deal> {
     let doc = Html::parse_document(page);
-    let article_sel = sel(r#"article[id^="thread_"]"#);
     let vue_sel = sel("[data-vue3]");
-    let link_sel = sel("a.thread-link");
+    let mut seen = std::collections::HashSet::new();
     let mut deals = vec![];
-    for article in doc.select(&article_sel) {
-        // data-vue3 kann am Artikel selbst oder an einem inneren Element stehen; gesucht ist der mit props.thread
-        let thread = std::iter::once(article)
-            .chain(article.select(&vue_sel))
-            .filter_map(|el| el.value().attr("data-vue3"))
-            .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
-            .find_map(|v| v["props"]["thread"].as_object().map(|_| v["props"]["thread"].clone()));
-        let Some(t) = thread else { continue };
+    for el in doc.select(&vue_sel) {
+        let Some(v) = el.value().attr("data-vue3").and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else { continue };
+        let t = &v["props"]["thread"];
+        if !t.is_object() {
+            continue;
+        }
         let id = match &t["threadId"] {
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),
-            _ => article.value().id().unwrap_or("").trim_start_matches("thread_").to_string(),
+            _ => continue,
         };
-        let href = article.select(&link_sel).filter_map(|a| a.value().attr("href")).next();
-        let url = match (href, t["titleSlug"].as_str(), t["shareableLink"].as_str()) {
-            (Some(h), _, _) if h.starts_with("http") => h.to_string(),
-            (Some(h), _, _) => format!("{base}{h}"),
-            (None, Some(slug), _) => format!("{base}/deals/{slug}-{id}"),
-            (None, None, Some(link)) => link.to_string(),
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let url = match (t["titleSlug"].as_str(), t["shareableLink"].as_str()) {
+            (Some(slug), _) if !slug.is_empty() => format!("{base}/deals/{slug}-{id}"),
+            (_, Some(link)) if link.starts_with("http") => link.to_string(),
             _ => format!("{base}/share-deal/{id}"),
         };
         deals.push(Deal {
@@ -79,11 +78,17 @@ pub fn parse_deals(page: &str, base: &str) -> Vec<Deal> {
             merchant: t["merchant"].as_str().map(str::to_string).or_else(|| t["merchant"]["merchantName"].as_str().map(str::to_string)).unwrap_or_default(),
             temperature: t["temperature"].as_f64().unwrap_or(0.0),
             expired: t["isExpired"].as_bool().unwrap_or(false) || t["isGone"].as_bool().unwrap_or(false),
-            published: t["publishedAt"].as_i64().unwrap_or(0),
+            published: t["publishedAt"].as_i64().or_else(|| t["publishedAt"].as_f64().map(|f| f as i64)).unwrap_or(0),
             url,
         });
     }
     deals
+}
+
+/// Anzahl der Deal-Karten auf der Seite, unabhängig davon, ob ihr Inhalt lesbar ist.
+pub fn card_count(page: &str) -> usize {
+    let doc = Html::parse_document(page);
+    doc.select(&sel(r#"[id^="threadCard_"], article[id^="thread_"]"#)).count()
 }
 
 /// Bildschirmgrößen in Zoll: „65"“, „65 Zoll“, „65-Zoll“ und in Modellnummern wie „GQ65S95H“.
@@ -104,6 +109,9 @@ fn sizes(text: &str) -> Vec<u32> {
 /// - sonst: eine Serien-/Modellbezeichnung des Geräts (z. B. „S95H“, „WH-1000XM6“) kommt im Titel vor,
 ///   und der Titel nennt keine andere Bildschirmgröße als das Gerät (S95H in 55" ≠ 65")
 pub fn deal_matches(wanted: &str, title: &str) -> bool {
+    if super::common::facts_conflict(wanted, title) {
+        return false;
+    }
     if name_match(wanted, title) >= NAME_MATCH_MIN {
         return true;
     }
@@ -236,7 +244,15 @@ impl Mydealz {
         let final_url = response.url().to_string();
         let body = response.text().await?;
         crate::debug::capture("mydealz", &final_url, status, &body);
-        Ok(parse_deals(&body, &self.base))
+        let deals = parse_deals(&body, &self.base);
+        let cards = card_count(&body);
+        if deals.is_empty() && cards > 0 {
+            // Seite zeigt Deals, der Parser versteht sie aber nicht – nicht als „0 Deals“ durchgehen lassen
+            return Err(CheckError::Other(format!(
+                "mydealz zeigt {cards} Deals, aber keiner war lesbar – vermutlich wurde der Seitenaufbau geändert"
+            )));
+        }
+        Ok(deals)
     }
 }
 
@@ -389,8 +405,9 @@ mod tests {
             "temperature": temp, "merchant": "expert", "isExpired": expired, "publishedAt": published,
             "shareableLink": format!("https://www.mydealz.de/share-deal/{id}")}}});
         let escaped = data.to_string().replace('&', "&amp;").replace('"', "&quot;");
-        format!(r#"<article id="thread_{id}" data-t-d='{{"id":{id}}}'><div data-vue3="{escaped}"></div>
-            <strong class="thread-title"><a class="thread-link" href="/deals/slug-{id}">{title}</a></strong></article>"#)
+        // Aufbau wie in der Suche ab 12/2026: Karte `threadCard_<id>`, darin `div.js-vue3`
+        format!(r#"<div id="threadCard_{id}" class="box--contents"><div aria-busy="true" class="js-vue3" data-handler="vue3" data-vue3="{escaped}"></div></div>
+            <div class="js-vue3" data-vue3='{{"name":"ThreadListCardDeal","props":{{}}}}'></div>"#)
     }
 
     #[test]
@@ -436,6 +453,20 @@ mod tests {
         assert_eq!((d.id.as_str(), d.price, d.temperature, d.merchant.as_str()), ("2848938", Some(2948.9), 179.14, "expert"));
         assert_eq!(d.url, "https://www.mydealz.de/deals/slug-2848938");
         assert!(deals[1].expired);
+        // alter Aufbau (bis 11/2026) wird weiter gelesen, doppelte Threads zählen einmal
+        let old = r#"<article id="thread_7"><div data-vue3='{"props":{"thread":{"threadId":7,"title":"Alt","price":"99,00","titleSlug":"alt"}}}'></div></article>"#;
+        let deals = parse_deals(&format!("{page}{old}{old}"), BASE);
+        assert_eq!(deals.len(), 3);
+        assert_eq!((deals[2].id.as_str(), deals[2].price, deals[2].url.as_str()), ("7", Some(99.0), "https://www.mydealz.de/deals/alt-7"));
+        assert_eq!(card_count(&format!("{page}{old}")), 3);
+    }
+
+    #[test]
+    fn unreadable_cards_are_an_error_not_zero_deals() {
+        let page = r#"<div id="threadCard_1"><div data-vue3='{"name":"Neu","props":{"item":{}}}'></div></div>"#;
+        assert!(parse_deals(page, BASE).is_empty());
+        assert_eq!(card_count(page), 1);
+        assert_eq!(card_count("<h1>Keine Ergebnisse</h1>"), 0);
     }
 
     #[tokio::test]
@@ -482,5 +513,22 @@ mod tests {
         let (result, _) = md.check(&w, &settings, StoreState::default(), &mut reporter).await.unwrap();
         assert_eq!(result.price, Some(1499.0));
         assert!(result.detail.contains("250°"), "{}", result.detail);
+    }
+
+    #[tokio::test]
+    async fn changed_page_layout_is_reported_as_error() {
+        let router = Router::new().route("/search", get(|| async {
+            AxHtml(r#"<div id="threadCard_1"><div data-vue3='{"props":{"deal":{"id":1}}}'></div></div>"#)
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let md = Mydealz::new(&base);
+        let mut w = Watch { name: TV.into(), target_price: 1500.0, ..Default::default() };
+        w.sources.insert("mydealz".into(), SourceConfig { enabled: true, ..Default::default() });
+        let settings = Settings { mydealz_rate_per_min: 60000, ..Default::default() };
+        let mut reporter = crate::activity::ScanReporter::new("md-test", "mydealz", "x", None);
+        let err = md.check(&w, &settings, StoreState::default(), &mut reporter).await.unwrap_err();
+        assert!(matches!(&err, CheckError::Other(m) if m.contains("Seitenaufbau")), "{}", err.message());
     }
 }

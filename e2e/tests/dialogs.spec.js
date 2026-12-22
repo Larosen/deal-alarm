@@ -221,6 +221,22 @@ test("Einstellungen: Schnellprüfung und Zusatzprüfung nahe am Wunschpreis", as
   await expect(dialog.locator("input[name=near_interval_minutes]")).toHaveValue("30");
 });
 
+test("Einstellungen warnen, wenn das Intervall die Schnellprüfung abschaltet", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "Prüfen" }).click();
+  const box = dialog.locator("#schedule-warnings");
+  await expect(box).toBeHidden();
+  await dialog.locator("input[name=interval_minutes]").fill("1800");
+  await expect(box).toBeVisible();
+  await expect(box).toContainText("Schnellprüfung ist bei diesem Intervall aus");
+  await expect(box).toContainText("gelten aber nur 24 Stunden");
+  await dialog.locator("input[name=interval_minutes]").fill("480");
+  await expect(box).toBeHidden();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+});
+
 test("Sicherung herunterladen und wieder einspielen", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Einstellungen" }).click();
