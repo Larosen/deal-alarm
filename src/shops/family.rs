@@ -71,9 +71,10 @@ fn norm(text: &str) -> String {
     text.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase()
 }
 
-/// Schreibweisen derselben Reihe (Samsung GQ = QE = TQ).
+/// Schreibweisen derselben Reihe (Samsung GQ = QE = TQ). Die Reihe wird wie die Treffer normalisiert,
+/// Sony-/Panasonic-Präfixe fallen also auch hier weg („K-65XR8M2“ ≙ „65XR8M2“).
 fn aliases(family: &str) -> Vec<String> {
-    let f = norm(family);
+    let f = candidates(family).into_iter().next().map(|c| norm(&c)).unwrap_or_default();
     if f.len() < MIN_LEN {
         return vec![];
     }
@@ -94,6 +95,9 @@ pub fn matches(family: &str, text: &str) -> bool {
 
 /// Die Modellnummer im Text, die zur Reihe gehört (z. B. „OLED65G69LS“) – für die Anzeige der Variante.
 pub fn variant_label(family: &str, text: &str) -> Option<String> {
+    if family.split_whitespace().count() > 1 {
+        return sequence_label(family, text);
+    }
     let aliases = aliases(family);
     if aliases.is_empty() {
         return None;
@@ -102,6 +106,29 @@ pub fn variant_label(family: &str, text: &str) -> Option<String> {
         let n = norm(w);
         aliases.iter().any(|a| n.contains(a.as_str()))
     })
+}
+
+/// Mehrteilige Reihe („990 PRO 1TB“): ihre Wörter müssen im Text als Folge stehen, Leerzeichen dürfen
+/// fehlen oder hinzukommen („990PRO 1 TB“). Liefert die gefundene Wortfolge.
+fn sequence_label(family: &str, text: &str) -> Option<String> {
+    let wanted = norm(family);
+    if wanted.len() < MIN_LEN {
+        return None;
+    }
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    for i in 0..words.len() {
+        let mut joined = String::new();
+        for (j, w) in words.iter().enumerate().skip(i) {
+            joined.push_str(&norm(w));
+            if joined == wanted {
+                return Some(words[i..=j].join(" ").to_uppercase());
+            }
+            if !wanted.starts_with(&joined) {
+                break;
+            }
+        }
+    }
+    None
 }
 
 /// Wie [`variant_label`], aber auch aus einer Produkt-URL („…/lg-oled65g69ls-oled-tv-….html“).
@@ -164,6 +191,14 @@ mod tests {
         assert!(!matches(samsung, "Samsung GQ55S95HFTXZG"));
 
         assert!(matches("65XR80", "Sony K-65XR80 BRAVIA 8 II"));
+        // Prüfbericht B4: Sony-Präfix in der Reihe, mehrteilige Reihen
+        assert!(matches("K-65XR8M2", "Sony K-65XR8M25B BRAVIA 8 II"));
+        assert!(matches("65XR8M2", "Sony K-65XR8M25B BRAVIA 8 II"));
+        assert!(matches("990 PRO 1TB", "Samsung 990 PRO 1TB NVMe M.2 SSD"));
+        assert!(matches("990 PRO 1TB", "Samsung 990PRO 1 TB Heatsink"));
+        assert!(!matches("990 PRO 1TB", "Samsung 990 PRO 2TB"));
+        assert!(!matches("990 PRO 1TB", "Samsung 1990 PRO 1TB"));
+        assert!(!matches("980 PRO 1TB", "Samsung 990 PRO 1 TB mit Heatsink"));
         assert!(matches("65OLED809", "Philips 65OLED809/12 Ambilight"));
         assert!(!matches("", "LG OLED65G68LW"));
         assert!(!matches("G6", "LG OLED65G68LW"), "zu kurz");

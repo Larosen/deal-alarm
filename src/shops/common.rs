@@ -89,6 +89,83 @@ pub fn name_tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Speichergrößen in GB („1TB“, „1 TB“, „1000GB“ und „1024GB“ sind gleich), sortiert und ohne Dubletten.
+pub fn capacities(text: &str) -> Vec<u32> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)(?:^|[^a-z0-9.,])(\d+(?:[.,]\d+)?)\s?(tb|gb)\b").unwrap());
+    let mut out: Vec<u32> = re
+        .captures_iter(text)
+        .filter_map(|c| {
+            let v: f64 = c[1].replace(',', ".").parse().ok()?;
+            let gb = if c[2].eq_ignore_ascii_case("tb") { v * 1000.0 } else { v };
+            // binäre Angaben (1024 GB, 2048 GB) auf die übliche Größe runden
+            let gb = if gb >= 1000.0 && (gb / 1024.0).fract() == 0.0 { gb / 1024.0 * 1000.0 } else { gb };
+            (gb >= 1.0).then_some(gb.round() as u32)
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Text ohne Speichergrößen und Bauform-Angaben („M.2“, „2280“), damit sie nicht als Modellnummer zählen.
+fn without_capacity_and_form(text: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)\b\d+(?:[.,]\d+)?\s?(?:tb|gb)\b|\bm\.2\b|\b22(?:30|42|60|80|110)\b").unwrap());
+    static JOINED: OnceLock<regex::Regex> = OnceLock::new();
+    let joined = JOINED.get_or_init(|| regex::Regex::new(r"(?i)\b(\d{3,4})(pro|evo|qvo|plus)\b").unwrap());
+    // „990PRO“ wie „990 PRO“
+    joined.replace_all(&re.replace_all(text, " "), "$1 $2").into_owned()
+}
+
+/// Ausführungen von SSDs, die genau übereinstimmen müssen (990 PRO ≠ 990 EVO Plus).
+const STORAGE_VARIANTS: &[&str] = &["pro", "evo", "plus", "qvo"];
+
+/// Wörter, die ein anderes Produkt als das Gerät selbst kennzeichnen (Prüfbericht B5) – nur, wenn der
+/// Gerätename sie nicht selbst enthält.
+const EXCLUDE: &[&str] = &[
+    "leerkarton", "defekt", "bastler", "bastlerware", "mieten", "miete", "mietgerät", "leihen", "leihgerät",
+    "einzugsrolle", "einzugsrollen", "rollensatz", "verschleißteile", "verschleissteile", "ersatzteil", "ersatzteile",
+    "papierfach",
+];
+/// Verbrauchsmaterial und Teile: nur ausgeschlossen, wenn der Titel sie als Zubehör „für“ das Gerät nennt
+/// („Toner kompatibel für …“). „Drucker inkl. Toner“ bleibt ein Drucker.
+const PARTS: &[&str] = &["toner", "trommel", "patrone", "patronen", "tinte", "tintenpatrone", "netzteil", "gehäuse", "gehaeuse"];
+const FOR_WORDS: &[&str] = &["für", "fur", "fuer", "kompatibel", "compatible", "passend"];
+
+/// Widersprechen sich Gerät und Treffer in harten Merkmalen? Zubehör/Defektes/Miete, andere oder mehrere
+/// Speichergrößen, eine andere SSD-Ausführung oder mehrere Modelle in einem Titel.
+pub fn facts_conflict(wanted: &str, candidate: &str) -> bool {
+    let cand = name_tokens(candidate);
+    let want = name_tokens(wanted);
+    let has = |list: &[String], w: &str| list.iter().any(|t| t == w);
+    if EXCLUDE.iter().any(|w| has(&cand, w) && !has(&want, w)) {
+        return true;
+    }
+    if PARTS.iter().any(|w| has(&cand, w) && !has(&want, w)) && FOR_WORDS.iter().any(|w| has(&cand, w)) {
+        return true;
+    }
+    let (wc, cc) = (capacities(wanted), capacities(candidate));
+    if wc.is_empty() {
+        return false;
+    }
+    // Speicher: genau eine, gleiche Größe; fehlt sie im Treffer, ist er nicht sicher dasselbe Gerät
+    if cc.len() != 1 || !wc.contains(&cc[0]) {
+        return true;
+    }
+    let (w_rest, c_rest) = (name_tokens(&without_capacity_and_form(wanted)), name_tokens(&without_capacity_and_form(candidate)));
+    let variants = |list: &[String]| STORAGE_VARIANTS.iter().filter(|v| has(list, v)).copied().collect::<Vec<_>>();
+    if variants(&w_rest) != variants(&c_rest) {
+        return true;
+    }
+    // „980/990 PRO“: weitere, ähnliche Modellnummer neben der gesuchten
+    let numbers = |list: &[String]| list.iter().filter(|t| (3..=4).contains(&t.len()) && t.chars().all(|c| c.is_ascii_digit())).cloned().collect::<Vec<_>>();
+    let wanted_numbers = numbers(&w_rest);
+    wanted_numbers.iter().any(|m| {
+        numbers(&c_rest).iter().any(|c| c != m && c.len() == m.len() && c.as_bytes()[0] == m.as_bytes()[0] && !wanted_numbers.contains(c))
+    })
+}
+
 /// Wie gut passt ein Treffer (`candidate`) zum gesuchten Gerätenamen? 0.0 – 1.0.
 ///
 /// Modellbezeichnungen (Wörter aus Buchstaben **und** Ziffern, z. B. „WH-1000XM5“ → „1000xm5“,
@@ -97,6 +174,11 @@ pub fn name_tokens(text: &str) -> Vec<String> {
 /// passt zu „GQ65S95HFT“. Reine Zahlen (65, 120, 2026) sind nur Pflicht, wenn der Name gar keine
 /// Modellbezeichnung enthält (z. B. „AirPods Pro 3“), sonst zählen sie wie normale Wörter.
 pub fn name_match(wanted: &str, candidate: &str) -> f64 {
+    if facts_conflict(wanted, candidate) {
+        return 0.0;
+    }
+    // Speichergrößen und Bauform sind oben geprüft und zählen nicht als Modellnummer („1TB“, „M.2“)
+    let (wanted, candidate) = (&without_capacity_and_form(wanted), &without_capacity_and_form(candidate));
     let cand = name_tokens(candidate);
     let cand_joined: String = cand.concat();
     let wanted: Vec<String> = name_tokens(wanted).into_iter().filter(|t| !FILLER.contains(&t.as_str())).collect();
@@ -259,6 +341,46 @@ mod name_tests {
         assert_eq!(name_match(wanted, "Samsung GQ55S95HFTXZG S95H"), 0.0); // 55 statt 65 Zoll
         assert_eq!(name_match(wanted, "Samsung GQ65S90H (65 Zoll)"), 0.0);
         assert_eq!(name_match(wanted, "Samsung OLED S95H 4K 65 Zoll (163 cm), UHD Fernseher"), 0.0); // ohne Modellnummer: nicht sicher
+    }
+
+    #[test]
+    fn ssd_capacity_model_and_variant_must_match() {
+        // Prüfbericht B3: Tabelle mit erwartetem Ergebnis
+        let ssd = "Samsung 990 PRO 1TB";
+        let app = "Samsung 990 PRO 1 TB mit Heatsink";
+        let ok = |w: &str, c: &str| name_match(w, c) >= NAME_MATCH_MIN;
+        assert!(!ok(ssd, "Samsung 980 PRO 1TB NVMe M.2 SSD"));
+        assert!(!ok(ssd, "Samsung 990 EVO Plus 1TB NVMe"));
+        assert!(!ok(ssd, "Samsung 970 EVO 1TB SATA SSD"));
+        assert!(ok(ssd, "Samsung 990 PRO 1 TB NVMe M.2 SSD"));
+        assert!(!ok(app, "Samsung 990 PRO NVMe M.2 SSD 2 TB mit Heatsink, 1 Stück"));
+        assert!(ok(app, "Samsung 990 PRO Heatsink 1TB M.2 NVMe SSD MZ-V9P1T0CW"));
+        assert!(ok("WD Black SN850X 2TB", "WD_BLACK SN850X 2 TB NVMe SSD"));
+        assert!(ok("Kingston KC3000 1TB", "Kingston KC3000 1024GB"));
+        // weitere Regeln
+        assert!(ok(ssd, "Samsung 990PRO 1000GB M.2 2280"));
+        assert!(!ok(ssd, "Samsung 980/990 PRO, 1TB & 4TB"), "mehrere Modelle und Größen");
+        assert!(!ok(ssd, "Samsung 990 PRO NVMe SSD"), "Größe fehlt");
+        assert_eq!(capacities("1TB, 1 TB, 1000GB, 1024 GB, 2,0 TB, 512GB"), vec![512, 1000, 2000]);
+        // Fernseher und Kopfhörer unverändert
+        assert!(ok("Sony WH-1000XM5", "Sony WH-1000XM5 Kabellose Kopfhörer, Schwarz"));
+        assert!(ok("Apple AirPods Pro 3", "Apple AirPods Pro 3 mit USB-C"));
+    }
+
+    #[test]
+    fn accessories_defects_and_rentals_are_not_the_device() {
+        // Prüfbericht B5: alle sechs Titel werden abgelehnt
+        let ok = |w: &str, c: &str| name_match(w, c) >= NAME_MATCH_MIN;
+        assert!(!ok("Samsung 990 PRO 1TB", "Leerkarton OVP Samsung 990 PRO 1TB"));
+        assert!(!ok("Samsung 990 PRO 1TB", "Samsung 990 PRO 1TB defekt Bastler"));
+        assert!(!ok("Epson ES-590W", "Einzugsrollen Set für Epson ES-590W"));
+        assert!(!ok("Epson ES-590W", "Netzteil für Epson ES-590W"));
+        assert!(!ok("Brother DCP-L2530DW", "Toner kompatibel für Brother DCP-L2530DW TN-2420"));
+        assert!(!ok("Fujitsu ScanSnap iX2500", "Dokumentenscanner MIETEN 1 Woche, Fujitsu ScanSnap iX2500"));
+        // das Gerät selbst, auch mit Verbrauchsmaterial im Lieferumfang
+        assert!(ok("Brother DCP-L2530DW", "Brother DCP-L2530DW Laserdrucker inkl. Toner"));
+        assert!(ok("Epson ES-590W", "Epson WorkForce ES-590W Dokumentenscanner"));
+        assert!(ok("Fujitsu ScanSnap iX2500", "Ricoh ScanSnap iX2500 weiß"));
     }
 
     #[test]

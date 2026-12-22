@@ -213,6 +213,7 @@ export function openSettings() {
     .join(" · ");
   $("#settings-error").textContent = "";
   previewStores();
+  checkSchedule();
   showWhoami();
   $("#test-result").textContent = "";
   settingsDialog.showModal();
@@ -244,6 +245,21 @@ export async function previewStores() {
       : "keine Märkte – es wird nur der Onlineshop geprüft");
     out.textContent = parts.join(" · ");
   } catch (e) { out.textContent = e.message; }
+}
+// Zeitplan prüfen: Intervall länger als Preisgültigkeit, Schnellprüfung ungewollt aus (Prüfbericht B2)
+export async function checkSchedule() {
+  const box = $("#schedule-warnings");
+  try {
+    const f = settingsForm.elements;
+    const res = await api("POST", "/api/settings/check", { settings: Object.fromEntries(
+      ["interval_minutes", "jitter_minutes", "price_max_age_hours", "full_scan_hours"].map((k) => [k, f[k].value])) });
+    box.replaceChildren(...res.warnings.map((w) => Object.assign(document.createElement("p"), { textContent: w })));
+    box.hidden = res.warnings.length === 0;
+  } catch { box.hidden = true; }
+}
+let scheduleTimer = null;
+for (const name of ["interval_minutes", "jitter_minutes", "price_max_age_hours", "full_scan_hours"]) {
+  settingsForm.elements[name].addEventListener("input", () => { clearTimeout(scheduleTimer); scheduleTimer = setTimeout(checkSchedule, 400); });
 }
 export let previewTimer = null;
 for (const name of ["euronics_stores", "euronics_use_directory", "euronics_rate_per_min", "plz"]) {
