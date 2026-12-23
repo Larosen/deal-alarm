@@ -234,6 +234,30 @@ impl Ebay {
         !settings.ebay_client_id.trim().is_empty() && !settings.ebay_client_secret.trim().is_empty()
     }
 
+    /// Erkennt typische Verwechslungen an der Form der Schlüssel, bevor eBay gefragt wird.
+    /// App-ID: `Name-App-PRD-…`, Cert-ID: `PRD-…`, Dev-ID: eine UUID (wird hier nicht gebraucht).
+    pub fn key_problem(settings: &Settings) -> Option<String> {
+        let (id, secret) = (settings.ebay_client_id.trim(), settings.ebay_client_secret.trim());
+        let uuid = |v: &str| v.len() == 36 && v.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && v.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        if id.contains("-SBX-") || secret.starts_with("SBX-") {
+            return Some("Das ist ein Sandbox-Schlüssel (SBX). Deal-Alarm braucht den Produktionsschlüssel: im eBay-Developer-Konto unter \
+                 „Application Keys“ die rechte Spalte „Production“ verwenden (App-ID enthält „-PRD-“, Cert-ID beginnt mit „PRD-“)."
+                .into());
+        }
+        if (id.starts_with("PRD-") || id.starts_with("SBX-")) && secret.contains("-PRD-") {
+            return Some("App-ID und Cert-ID sind vertauscht: Die App-ID (Client ID) enthält „-PRD-“, die Cert-ID (Client Secret) beginnt mit „PRD-“.".into());
+        }
+        if uuid(id) || uuid(secret) {
+            return Some("Das sieht nach der Dev-ID aus – die wird nicht gebraucht. Eintragen: App-ID (Client ID, enthält „-PRD-“) \
+                 und Cert-ID (Client Secret, beginnt mit „PRD-“)."
+                .into());
+        }
+        if id.chars().any(char::is_whitespace) || secret.chars().any(char::is_whitespace) {
+            return Some("In App-ID oder Cert-ID steckt ein Leerzeichen oder Zeilenumbruch – bitte ohne Leerzeichen neu einfügen.".into());
+        }
+        None
+    }
+
     /// App-Token (Client-Credentials), im Speicher bis kurz vor Ablauf.
     async fn token(&self, settings: &Settings, fresh: bool) -> Result<String, CheckError> {
         let key = format!("{}:{}", settings.ebay_client_id.trim(), settings.ebay_client_secret.trim());
@@ -261,9 +285,25 @@ impl Ebay {
         .map_err(|_| CheckError::RateLimited("eBay drosselt die Anmeldung (HTTP 429/503) – später erneut versuchen.".into()))?;
         let status = response.status().as_u16();
         if status == 400 || status == 401 {
-            return Err(CheckError::Other(
-                "eBay lehnt die Anmeldung ab – App-ID oder Cert-ID stimmen nicht (Produktionsschlüssel, nicht Sandbox).".into(),
-            ));
+            // eBays eigene Begründung mitgeben (z. B. invalid_client, invalid_scope), Schlüssel stehen darin nie
+            let data: Value = response.json().await.unwrap_or_default();
+            let code = data["error"].as_str().unwrap_or_default().to_string();
+            let reason = data["error_description"].as_str().unwrap_or_default().chars().take(200).collect::<String>();
+            let hint = match code.as_str() {
+                "invalid_client" => "eBay kennt diese Kombination aus App-ID und Cert-ID nicht. Häufige Ursachen: Cert-ID nicht \
+                    vollständig kopiert, Schlüssel einer anderen App, oder der Produktionsschlüssel ist noch nicht freigeschaltet \
+                    (eBay schaltet ihn erst frei, wenn unter „Alerts & Notifications“ die Benachrichtigung über Kontolöschungen \
+                    eingerichtet oder die Befreiung davon bestätigt ist).",
+                "invalid_scope" => "Der Schlüssel hat keinen Zugriff auf die öffentlichen Buy-Daten (Scope api_scope) – im \
+                    Developer-Konto prüfen, ob der Produktionsschlüssel aktiv ist.",
+                _ => "App-ID oder Cert-ID stimmen nicht, oder der Produktionsschlüssel ist noch nicht freigeschaltet.",
+            };
+            let detail = match (code.is_empty(), reason.is_empty()) {
+                (true, _) => format!("HTTP {status}"),
+                (false, true) => format!("HTTP {status}, {code}"),
+                (false, false) => format!("HTTP {status}, {code}: {reason}"),
+            };
+            return Err(CheckError::Other(format!("eBay lehnt die Anmeldung ab ({detail}). {hint}")));
         }
         if !response.status().is_success() {
             return Err(CheckError::Other(format!("eBay-Anmeldung fehlgeschlagen (HTTP {status})")));
@@ -325,6 +365,9 @@ impl Ebay {
     pub async fn test(&self, settings: &Settings) -> Result<String, String> {
         if !Self::configured(settings) {
             return Err("App-ID und Cert-ID eintragen und speichern".into());
+        }
+        if let Some(problem) = Self::key_problem(settings) {
+            return Err(problem);
         }
         let items = self.search(settings, "Samsung SSD", "buyingOptions:{FIXED_PRICE},deliveryCountry:DE", 3).await.map_err(|e| e.message().to_string())?;
         Ok(format!("Verbindung steht – Browse API antwortet ({} Testangebote für „Samsung SSD“).", items.len()))
@@ -609,6 +652,30 @@ mod tests {
 
     fn keyed() -> Settings {
         Settings { ebay_client_id: "app-id".into(), ebay_client_secret: "cert-id".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn recognises_mixed_up_keys() {
+        let keys = |id: &str, secret: &str| Settings { ebay_client_id: id.into(), ebay_client_secret: secret.into(), ..Default::default() };
+        // erfundene Schlüssel in der Form, die eBay vergibt
+        let ok = keys("Erika-DealAlar-PRD-a1b2c3d4e-0f1e2d3c", "PRD-1a2b3c4d5e6f-7a8b-9c0d-1e2f-3a4b");
+        assert_eq!(Ebay::key_problem(&ok), None);
+        assert!(Ebay::key_problem(&keys("Erika-DealAlar-SBX-a1b2c3d4e-0f1e2d3c", "SBX-1a2b3c4d5e6f-7a8b")).unwrap().contains("Sandbox"));
+        assert!(Ebay::key_problem(&keys("PRD-1a2b3c4d5e6f-7a8b-9c0d-1e2f-3a4b", "Erika-DealAlar-PRD-a1b2c3d4e-0f1e2d3c")).unwrap().contains("vertauscht"));
+        assert!(Ebay::key_problem(&keys("12345678-abcd-ef01-2345-6789abcdef01", "PRD-1a2b")).unwrap().contains("Dev-ID"));
+        assert!(Ebay::key_problem(&keys("Erika-DealAlar-PRD-a1b2 c3d4e", "PRD-1a2b")).unwrap().contains("Leerzeichen"));
+    }
+
+    #[tokio::test]
+    async fn rejected_login_names_ebays_reason() {
+        let router = Router::new().route("/identity/v1/oauth2/token", post(|| async {
+            (axum::http::StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid_client", "error_description": "client authentication failed"})))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let err = Ebay::new(&base).test(&keyed()).await.unwrap_err();
+        assert!(err.contains("invalid_client: client authentication failed") && err.contains("Kontolöschungen"), "{err}");
     }
 
     #[tokio::test]
