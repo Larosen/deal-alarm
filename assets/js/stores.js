@@ -11,6 +11,7 @@ export const OFFER_SHOPS = {
   amazon: { title: "bestes Angebot je Angebotsart", name: "Angebotsart", unit: "Angebotsarten" },
   idealo: { title: "Händler laut idealo", name: "Händler", unit: "Händler" },
   mydealz: { title: "passende Deals", name: "Deal", unit: "Deals" },
+  ebay: { title: "passende Festpreis-Angebote", name: "Angebot", unit: "Angebote" },
 };
 
 // „In der Nähe“ für den Hinweis über der Tabelle

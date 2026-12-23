@@ -1,7 +1,7 @@
 // Deal-Alarm Oberfläche – Modul „watch“
 import { $, api, euro, fillForm, readForm } from "./core.js";
 import { SHOP_LABELS, SOURCES, load, state } from "./main.js";
-import { pct, sourceOff } from "./board.js";
+import { VOLATILE, pct, sourceOff } from "./board.js";
 import { openSettings } from "./settings.js";
 
 // ---------- Gerät-Dialog ----------
@@ -46,6 +46,9 @@ export function buildSourceFields() {
         label.className = "narrow";
         el = document.createElement("select");
         for (const [value, text] of opt.choices) el.append(new Option(text, value));
+        label.append(opt.label, el);
+      } else if (opt.kind === "text") {
+        el = Object.assign(document.createElement("input"), { autocomplete: "off" });
         label.append(opt.label, el);
       } else {
         label.className = "narrow";
@@ -207,6 +210,7 @@ export const roundTarget = (v) => v >= 100 ? Math.round(v) : Math.round(v * 10) 
 export function bestResultPrice(w) {
   let best = null;
   for (const [shop, r] of Object.entries((w && w.results) || {})) {
+    if (VOLATILE.includes(shop)) continue; // eBay zählt nicht für Bestpreis und Wunschpreis-Regler
     if (r && r.available && r.price != null && !r.error && (!best || r.price < best.price)) best = { price: r.price, shop: SHOP_LABELS[shop] || shop };
   }
   return best;
@@ -373,8 +377,8 @@ export async function locateOthers(article) {
   const run = ++locateRun;
   const name = article.title || watchForm.elements.name.value;
   const skip = Object.keys(article.found || {});
-  // mydealz sucht Deals bei jeder Prüfung, eine feste Zuordnung gibt es dort nicht
-  const pending = SOURCES.filter((s) => !skip.includes(s.id) && s.id !== "mydealz");
+  // Marktplätze (mydealz, eBay) suchen bei jeder Prüfung, eine feste Zuordnung gibt es dort nicht
+  const pending = SOURCES.filter((s) => !skip.includes(s.id) && !s.marketplace);
   if (!pending.length || (!article.ean && (name || "").trim().length < 3)) {
     list.classList.add("hidden");
     return;

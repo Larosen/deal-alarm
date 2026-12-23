@@ -77,7 +77,7 @@ const STYLE_CSS: &str = include_str!("../assets/style.css");
 const TOKEN_MASK: &str = "••••";
 
 /// Einstellungen mit Zugangsdaten: werden verdeckt angezeigt und bleiben beim Speichern von „••••“ unverändert.
-const SECRET_SETTINGS: &[&str] = &["ntfy_token", "ha_token", "smtp_password", "gotify_token", "telegram_token", "matrix_token", "discord_webhook"];
+const SECRET_SETTINGS: &[&str] = &["ntfy_token", "ha_token", "smtp_password", "gotify_token", "telegram_token", "matrix_token", "discord_webhook", "ebay_client_secret"];
 
 #[derive(Clone)]
 pub struct AppState {
@@ -219,6 +219,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/test-notify", post(test_notify))
         .route("/api/euronics/stores/preview", post(euronics_preview))
         .route("/api/settings/check", post(check_settings))
+        .route("/api/sources/{id}/test", post(test_source))
+        .route("/api/sources/{id}/enable", post(enable_source))
         .route("/api/article/resolve", get(resolve_article))
         .route("/api/article/locate", get(locate_article))
         .route("/api/whoami", get(whoami))
@@ -388,6 +390,7 @@ fn apply_watch_values(watch: &mut Watch, body: &Value) -> Result<(), ApiError> {
                 let value = match def.kind {
                     "bool" => json!(truthy(v)),
                     "number" => json!(number_of(v).map_err(|_| ApiError::bad(format!("Ungültiger Wert für {key}")))?),
+                    "text" => json!(text_of(v).chars().take(500).collect::<String>()),
                     _ => {
                         let text = text_of(v);
                         if def.choices.iter().any(|(c, _)| *c == text) { json!(text) } else { def.default.clone() }
@@ -445,6 +448,32 @@ async fn get_state(State(app): State<AppState>) -> ApiResult {
             }
         }
     }
+    // Nicht eingerichtete Quellen (eBay ohne Schlüssel) und abgelaufene Preise von Quellen mit Höchstalter (eBay: 6 Std.)
+    for watch in data["watches"].as_array_mut().into_iter().flatten() {
+        for source in shops::all() {
+            let Some(r) = watch["results"].get_mut(source.id()).and_then(Value::as_object_mut) else { continue };
+            let ready = source.ready(&state.settings);
+            let expired = source.max_age_hours().is_some_and(|h| {
+                r.get("checked_at").and_then(Value::as_str).is_none_or(|t| t.is_empty() || crate::util::age_hours(t) > h)
+            });
+            if !ready || expired {
+                r.remove("error");
+                r.remove("suggestion");
+                r.insert("price".into(), Value::Null);
+                r.insert("available".into(), json!(false));
+                r.insert("is_deal".into(), json!(false));
+                r.insert("url".into(), json!(""));
+                r.insert("title".into(), json!(""));
+                if !ready {
+                    r.insert("detail".into(), json!("Nicht eingerichtet (Einstellungen → eBay)"));
+                    r.insert("disabled".into(), json!(true));
+                } else {
+                    r.insert("detail".into(), json!(format!("Kein aktuelles Angebot (älter als {} Std.)", source.max_age_hours().unwrap_or(0.0))));
+                }
+            }
+        }
+    }
+    data["sources_ready"] = json!(shops::all().iter().filter(|s| s.ready(&state.settings)).map(|s| s.id()).collect::<Vec<_>>());
     // Push-Anmeldungen ohne Adressen und Schlüssel: nur Bezeichnung und Datum
     data["settings"]["push_subscriptions"] = json!(state
         .settings
@@ -477,7 +506,11 @@ async fn store_prices(State(app): State<AppState>, Path(id): Path<String>, Query
     let settings = app.storage.get_settings();
     let shop = q.shop.unwrap_or_else(|| shops::all()[0].id().to_string());
     let source = shops::get(&shop).ok_or_else(|| ApiError::bad("Unbekannter Shop"))?;
-    let state = watch.store_prices.get(&shop).cloned().unwrap_or_default();
+    let state = if source.keeps_offers() {
+        watch.store_prices.get(&shop).cloned().unwrap_or_default()
+    } else {
+        source.volatile_state(&watch.id).unwrap_or_default()
+    };
     let user_coords = plz_coordinates(&settings.plz).await;
     let all_offers = scan::fresh_offers(&state, f64::INFINITY);
     // Abholung im Umkreis: Gesamtpreis ohne Versand (gleiche Regel wie bei der Prüfung)
@@ -542,6 +575,9 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if settings.near_interval_minutes != 0 && settings.near_interval_minutes < 15 {
         return Err(ApiError::bad("Die Zusatzprüfung nahe am Wunschpreis braucht mindestens 15 Minuten Abstand (0 = aus)"));
     }
+    if !(15..=24 * 60).contains(&settings.ebay_interval_minutes) {
+        return Err(ApiError::bad("eBay-Takt: 15 bis 1440 Minuten"));
+    }
     if settings.full_scan_hours < 0 || settings.near_wish_percent < 0 {
         return Err(ApiError::bad("Schnellprüfung und „nahe am Wunschpreis“ dürfen nicht negativ sein"));
     }
@@ -551,6 +587,8 @@ async fn put_settings(State(app): State<AppState>, request: Request) -> ApiResul
     if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(ApiError::bad("Adresse der Oberfläche muss mit https:// oder http:// beginnen"));
     }
+    settings.ebay_client_id = settings.ebay_client_id.trim().to_string();
+    settings.ebay_client_secret = settings.ebay_client_secret.trim().to_string();
     settings.ha_url = settings.ha_url.trim().trim_end_matches('/').to_string();
     let ha = settings.ha_url.to_lowercase();
     if !ha.is_empty() && !(ha.starts_with("https://") || ha.starts_with("http://")) {
@@ -609,7 +647,7 @@ async fn check_now(State(app): State<AppState>, request: Request) -> Result<(Sta
 /// Sicherung: der vollständige Zustand (Geräte mit Filialpreisen und Verlauf, Einstellungen) als Datei.
 /// Zugangsdaten (ntfy-/HA-Token) sind enthalten – die Datei vertraulich behandeln.
 async fn backup(State(app): State<AppState>) -> Response {
-    let state = app.storage.get_state();
+    let state = app.storage.get_state().without_volatile_offers();
     let body = serde_json::to_string_pretty(&state).unwrap_or_default();
     let name = format!("deal-alarm-sicherung-{}.json", chrono::Local::now().format("%Y-%m-%d"));
     (
@@ -680,6 +718,36 @@ async fn family_suggestion(Query(q): Query<HashMap<String, String>>) -> ApiResul
 async fn logs(Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let after = q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0);
     Ok(Json(json!(activity::recent(after, 2000))))
+}
+
+/// Verbindungstest einer Quelle (eBay: Anmeldung und eine Suche) mit den gespeicherten Einstellungen.
+async fn test_source(State(app): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let source = shops::get(&id).ok_or_else(ApiError::not_found)?;
+    let settings = app.storage.get_settings();
+    match source.test_connection(&settings).await {
+        None => Err(ApiError::bad("Für diese Quelle gibt es keinen Verbindungstest")),
+        Some(Ok(info)) => Ok(Json(json!({"ok": true, "info": info}))),
+        Some(Err(error)) => {
+            crate::warn!("{}: Verbindungstest fehlgeschlagen – {error}", source.label());
+            Ok(Json(json!({"ok": false, "info": error})))
+        }
+    }
+}
+
+/// Quelle bei allen Geräten einschalten (z. B. eBay nach der Einrichtung). Liefert die Zahl geänderter Geräte.
+async fn enable_source(State(app): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    shops::get(&id).ok_or_else(ApiError::not_found)?;
+    let mut changed = 0;
+    for watch in app.storage.list_watches() {
+        if !watch.source(&id).enabled {
+            app.storage.update_watch(&watch.id, |w| w.sources.entry(id.clone()).or_default().enabled = true);
+            changed += 1;
+        }
+    }
+    if changed > 0 {
+        app.engine.run_source(&id);
+    }
+    Ok(Json(json!({"ok": true, "changed": changed})))
 }
 
 async fn test_notify(State(app): State<AppState>) -> Result<Json<Value>, Response> {
@@ -833,7 +901,7 @@ async fn locate_article(State(app): State<AppState>, Query(q): Query<HashMap<Str
     let settings = app.storage.get_settings();
     let jobs = shops::all()
         .iter()
-        .filter(|s| s.id() != "mydealz" && !skip.iter().any(|x| x == s.id()) && (only.is_empty() || s.id() == only))
+        .filter(|s| !s.is_marketplace() && !skip.iter().any(|x| x == s.id()) && (only.is_empty() || s.id() == only))
         .map(|source| {
         let (source, watch, settings) = (source.clone(), watch.clone(), settings.clone());
         async move {
@@ -926,12 +994,12 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(state["watches"], json!([]));
         assert_eq!(state["settings"]["interval_minutes"], 120);
-        assert_eq!(state["activity"].as_object().unwrap().keys().cloned().collect::<Vec<_>>(), ["amazon", "euronics", "expert", "idealo", "mediamarkt", "mydealz", "saturn"]);
+        assert_eq!(state["activity"].as_object().unwrap().keys().cloned().collect::<Vec<_>>(), ["amazon", "ebay", "euronics", "expert", "idealo", "mediamarkt", "mydealz", "saturn"]);
 
         let (status, sources) = call(&h.app, "GET", "/api/sources", None, None).await;
         assert_eq!(status, 200);
         let ids: Vec<_> = sources.as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["expert", "euronics", "amazon", "mediamarkt", "saturn", "idealo", "mydealz"]);
+        assert_eq!(ids, ["expert", "euronics", "amazon", "mediamarkt", "saturn", "idealo", "mydealz", "ebay"]);
         assert!(sources[2]["options"].as_array().unwrap().iter().any(|o| o["key"] == "warehouse_min_condition" && o["kind"] == "select"));
 
         // Validierung
@@ -1167,6 +1235,46 @@ mod tests {
         let (status, _) = call(&h.app, "POST", "/api/backup", Some(json!({"watches": [{"id": "x"}, {"id": "x"}]})), None).await;
         assert_eq!(status, 400);
         assert_eq!(h.storage.list_watches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn ebay_needs_keys_masks_secret_and_hides_old_or_backup_offers() {
+        let h = harness(None);
+        let (_, created) = call(&h.app, "POST", "/api/watches", Some(new_watch_body()), None).await;
+        let id = created["id"].as_str().unwrap().to_string();
+        let fresh = ShopResult { title: "Erfundenes eBay-Angebot".into(), price: Some(150.0), available: true, checked_at: crate::util::now_iso(), ..Default::default() };
+        h.storage.save_result(&id, "ebay", fresh.clone(), None, None);
+        // ohne Schlüssel: nicht eingerichtet, kein Preis
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        let r = &state["watches"][0]["results"]["ebay"];
+        assert_eq!((r["price"].clone(), r["disabled"].clone()), (Value::Null, json!(true)), "{r}");
+        assert!(r["detail"].as_str().unwrap().contains("Nicht eingerichtet"));
+        assert!(!state["sources_ready"].as_array().unwrap().contains(&json!("ebay")));
+        let (_, test) = call(&h.app, "POST", "/api/sources/ebay/test", None, None).await;
+        assert_eq!(test["ok"], false);
+        // mit Schlüssel: Preis sichtbar, Cert-ID maskiert
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"ebay_client_id": " app-id ", "ebay_client_secret": "cert-id"})), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(h.storage.get_settings().ebay_client_id, "app-id");
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        assert_eq!(state["watches"][0]["results"]["ebay"]["price"], 150.0);
+        assert_eq!(state["settings"]["ebay_client_secret"], TOKEN_MASK);
+        // Sicherung ohne eBay-Angebote
+        let response = h.app.clone().oneshot(HttpRequest::builder().uri("/api/backup").body(Body::empty()).unwrap()).await.unwrap();
+        let backup = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+        assert!(!backup.contains("Erfundenes eBay-Angebot"));
+        // älter als 6 Stunden: nicht mehr angezeigt
+        let old = crate::util::iso_from_epoch(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() - 7.0 * 3600.0);
+        h.storage.save_result(&id, "ebay", ShopResult { checked_at: old, ..fresh }, None, None);
+        let (_, state) = call(&h.app, "GET", "/api/state", None, None).await;
+        let r = &state["watches"][0]["results"]["ebay"];
+        assert_eq!((r["price"].clone(), r["title"].clone()), (Value::Null, json!("")), "{r}");
+        // bei allen Geräten einschalten
+        let (_, enabled) = call(&h.app, "POST", "/api/sources/ebay/enable", None, None).await;
+        assert_eq!(enabled["changed"], 1);
+        assert!(h.storage.get_watch(&id).unwrap().source("ebay").enabled);
+        let (status, _) = call(&h.app, "PUT", "/api/settings", Some(json!({"ebay_interval_minutes": 5})), None).await;
+        assert_eq!(status, 400);
     }
 
     #[tokio::test]

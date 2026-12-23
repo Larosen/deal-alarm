@@ -76,7 +76,11 @@ und durchsucht auf Wunsch alle expert-Filialen inkl. Direktabzug/Aktionspreis un
   Finanzierung, Gutschein) nur auf Wunsch. Optional mit Mindest-Temperatur. Tabelle „Alle Deals“.
   Hinweis: mydealz schließt die Suchseite (`/search`) in seiner robots.txt für automatische Abrufe aus. Der
   Deal-Alarm sucht deshalb höchstens einmal pro Stunde und Gerät; wer das nicht möchte, schaltet mydealz pro Gerät ab.
-- Bei bestehenden Geräten werden idealo, MediaMarkt, Saturn und mydealz beim ersten Start einmalig eingeschaltet.
+- **eBay**: Festpreis-Angebote über die offizielle Browse API, sobald ein eigener API-Schlüssel eingetragen ist
+  (siehe [eBay einrichten](#ebay-einrichten)). Gesucht wird über EAN und Gerätenamen oder einen eigenen Suchbegriff.
+- Bei bestehenden Geräten werden idealo, MediaMarkt, Saturn und mydealz beim ersten Start einmalig eingeschaltet. eBay wird nie
+  automatisch eingeschaltet: nach der Einrichtung „Bei allen Geräten einschalten“ oder pro Gerät anhaken; neue Geräte
+  haben eBay vorausgewählt.
 - **Amazon** (amazon.de): ASIN, Produkt-URL oder Suche über die EAN, sonst über den Namen
   - **Amazon Warehouse** (Gebrauchtware) mit Mindestzustand (*Wie neu*, *Sehr gut*, *Gut*, *Akzeptabel*)
   - Neuware von Amazon, optional auch von Drittanbietern
@@ -214,6 +218,31 @@ Beim Zurückwechseln in die App lädt sie sofort neu.
 Läuft der Deal-Alarm über **HTTPS** (z. B. hinter Pangolin oder einem anderen Reverse-Proxy), merkt sich die App
 außerdem den letzten Stand: Ist der Server unterwegs nicht erreichbar, zeigt sie die zuletzt geladenen Preise mit dem
 Hinweis „Offline“. Über eine reine Heimnetz-Adresse (`http://192.168.…`) erlauben Browser das nicht.
+
+## eBay einrichten
+
+eBay wird ausschließlich über die offizielle **Browse API** abgefragt (Marktplatz EBAY_DE) – nur Festpreis-Angebote,
+kein Bieten, kein Kaufen, kein Auslesen der Suchseiten.
+
+1. Im [eBay Developers Program](https://developer.ebay.com/) einen **Produktions**-Schlüsselsatz anlegen (nicht Sandbox).
+   Für Produktionsschlüssel verlangt eBay, dass die Benachrichtigung über Kontolöschungen eingerichtet ist oder man
+   sich davon befreien lässt (der Deal-Alarm speichert keine eBay-Nutzerdaten).
+2. Einstellungen → **Quellen → eBay einrichten**: App-ID (Client ID) und Cert-ID (Client Secret) eintragen.
+   Die Cert-ID wird danach nur noch als „••••“ angezeigt.
+3. **Verbindung testen** meldet sich an und macht eine Testsuche. Meldet eBay „nicht freigegeben“ (HTTP 403),
+   fehlt die Freigabe des Schlüssels für die Buy APIs im Developer-Konto.
+4. **Bei allen Geräten einschalten** – oder eBay im Gerätedialog einzeln anhaken.
+
+Pro Gerät lassen sich Mindestzustand, private Verkäufer, Mindestbewertung, Artikelstandort Deutschland,
+Preisuntergrenze (Anteil vom Wunschpreis, hält Zubehör fern) und eigene Ausschlusswörter einstellen. Gezählt wird
+der Preis mit Versand; Angebote ohne Versandangabe werden gezeigt, lösen aber keinen Alarm aus. Jedes Angebot ist ein
+Einzelstück: Ein anderes Angebot zum gleichen Preis meldet sich erneut, dasselbe Angebot nur einmal.
+
+Wegen der eBay-Lizenzbedingungen hält der Deal-Alarm eBay-Angebote nur im Arbeitsspeicher, blendet sie nach 6 Stunden
+ohne neue Abfrage aus und schreibt sie weder in `state.json` noch in den Verlauf oder die Sicherung. Sie zählen nicht
+für Bestpreis und Wunschpreis-Regler und stehen auf der Karte in einer eigenen Zeile. Verkäufernamen werden nie
+angezeigt, nur „gewerblich/privat“ und die Bewertung. eBay hat einen eigenen Takt (Standard 30 Minuten) und wartet
+nicht auf langsame Filial-Scans. Ohne Schlüssel stellt der Deal-Alarm keine einzige Anfrage an eBay.
 
 ## Sicherung
 

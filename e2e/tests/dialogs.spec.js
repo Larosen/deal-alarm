@@ -237,6 +237,21 @@ test("Einstellungen warnen, wenn das Intervall die Schnellprüfung abschaltet", 
   await dialog.getByRole("button", { name: "Abbrechen" }).click();
 });
 
+test("eBay: ohne Schlüssel nicht eingerichtet, Verbindungstest erklärt, was fehlt", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Einstellungen" }).click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog.getByRole("tab", { name: "Quellen" }).click();
+  await expect(dialog.locator(".source-row", { hasText: "eBay" })).toContainText("nicht eingerichtet");
+  await dialog.locator("#ebay-setup summary").click();
+  await expect(dialog.locator("input[name=ebay_interval_minutes]")).toHaveValue("30");
+  await expect(dialog.locator("input[name=ebay_client_secret]")).toHaveAttribute("type", "password");
+  await dialog.getByRole("button", { name: "Verbindung testen" }).click();
+  await expect(dialog.locator("#ebay-result")).toHaveText("App-ID und Cert-ID eintragen und speichern");
+  await expect(dialog.getByRole("button", { name: /Bei allen Geräten einschalten/ })).toBeHidden();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+});
+
 test("Sicherung herunterladen und wieder einspielen", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Einstellungen" }).click();

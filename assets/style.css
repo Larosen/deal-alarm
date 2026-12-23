@@ -515,3 +515,7 @@ fieldset[hidden] { display: none; }
 .warn-box[hidden] { display: none; }
 .status .st.warn { color: #ffab70; font-weight: 600; }
 .shoplist li.stale .s-price { font-style: italic; color: var(--muted); }
+
+/* eBay: eigener Bereich unter dem Bestpreis */
+.c-market { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.c-market.hit { color: var(--deal); font-weight: 600; }

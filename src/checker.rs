@@ -21,6 +21,7 @@ pub fn evaluate(watch: &Watch, result: &mut ShopResult, previous: Option<&ShopRe
         // Fehler setzen den Alarmstatus nicht zurück, sonst käme nach jedem Aussetzer ein neuer Alarm
         result.alerted = previous.alerted;
         result.alert_price = previous.alert_price;
+        result.alerted_offers = previous.alerted_offers.clone();
         return false;
     }
     let target = watch.target_price;
@@ -29,9 +30,30 @@ pub fn evaluate(watch: &Watch, result: &mut ShopResult, previous: Option<&ShopRe
     if !is_deal {
         result.alerted = false;
         result.alert_price = None;
+        // gemeldete Einzelangebote merken: taucht dasselbe Angebot wieder auf, kommt kein zweiter Alarm
+        result.alerted_offers = previous.alerted_offers.clone();
         return false;
     }
     let price = result.price.unwrap();
+    // Marktplatz (eBay): jedes Angebot ist ein Einzelstück – ein anderes Angebot meldet sich auch zum gleichen Preis
+    if let Some(offer) = result.offer_id.clone() {
+        let mut known = previous.alerted_offers.clone();
+        let fresh = !known.contains(&offer);
+        let cheaper = previous.alerted && previous.alert_price.is_some_and(|last| price < last - 0.005);
+        if fresh {
+            known.push(offer);
+            let excess = known.len().saturating_sub(crate::model::ALERTED_OFFERS_MAX);
+            known.drain(..excess);
+        }
+        result.alerted_offers = known;
+        result.alerted = true;
+        let should_alert = fresh || cheaper;
+        result.alert_price = Some(match previous.alert_price {
+            Some(last) if !should_alert => last,
+            _ => price,
+        });
+        return should_alert;
+    }
     let last_alert = if previous.alerted { previous.alert_price } else { None };
     let should_alert = last_alert.is_none_or(|last| price < last - 0.005);
     result.alerted = true;
@@ -248,11 +270,16 @@ pub async fn check_shop(
                 // Beim nächsten Lauf erneut versuchen
                 result.alerted = false;
                 result.alert_price = None;
+                if let Some(offer) = &result.offer_id {
+                    result.alerted_offers.retain(|o| o != offer);
+                }
             }
         }
     }
-    let history = result.price.map(|price| HistoryEntry { time: result.checked_at.clone(), shop: shop.to_string(), price });
-    storage.save_result(&watch.id, shop, result.clone(), history, new_state);
+    // eBay & Co.: weder Verlauf noch Filialstatus speichern (Lizenz), nur das Ergebnis im Arbeitsspeicher
+    let keeps = source.keeps_offers();
+    let history = result.price.filter(|_| keeps).map(|price| HistoryEntry { time: result.checked_at.clone(), shop: shop.to_string(), price });
+    storage.save_result(&watch.id, shop, result.clone(), history, new_state.filter(|_| keeps));
 
     if result.error.is_none() {
         let minutes = started.elapsed().as_secs_f64() / 60.0;
@@ -387,14 +414,14 @@ impl Engine {
     /// Prüft ein Gerät bei einer Quelle; `true`, wenn die Quelle gesperrt/gedrosselt hat.
     async fn run_one(&self, source: &Arc<dyn Source>, id: &str) -> bool {
         let Some(watch) = self.storage.get_watch(id) else { return false };
-        if !source.is_active(&watch) || !self.storage.get_settings().source_on(source.id()) {
+        let settings = self.storage.get_settings();
+        if !source.is_active(&watch) || !settings.source_on(source.id()) || !source.ready(&settings) {
             return false;
         }
         activity::set_progress(
             source.id(),
             json!({"watch_id": watch.id, "watch_name": watch.name, "started": now_iso(), "done": 0, "planned": Value::Null}),
         );
-        let settings = self.storage.get_settings();
         let result = check_shop(&self.storage, &self.client, source, watch, &settings).await;
         result.blocked.is_some()
     }
@@ -416,7 +443,27 @@ impl Engine {
             .filter(|w| watch_id.map_or(w.enabled, |id| w.id == id))
             .collect();
         sort_by_gap(&mut watches, &self.storage.get_settings());
-        self.enqueue_all(&watches, watch_id.is_some(), true, "Prüfung eingereiht")
+        self.enqueue_all(&watches, watch_id.is_some(), true, "Prüfung eingereiht", &|_| true)
+    }
+
+    /// Lauf nach dem gemeinsamen Zeitplan: Quellen mit eigenem Takt (eBay) laufen separat.
+    pub fn run_scheduled(&self) -> bool {
+        let settings = self.storage.get_settings();
+        let mut watches: Vec<Watch> = self.storage.list_watches().into_iter().filter(|w| w.enabled).collect();
+        sort_by_gap(&mut watches, &settings);
+        self.enqueue_all(&watches, false, true, "Prüfung eingereiht", &|s| s.own_interval_minutes(&settings).is_none())
+    }
+
+    /// Eigener Takt einer Quelle: alle aktiven Geräte nur bei dieser Quelle einreihen.
+    pub fn run_source(&self, id: &str) -> bool {
+        let watches: Vec<Watch> = self.storage.list_watches().into_iter().filter(|w| w.enabled).collect();
+        self.enqueue_all(&watches, false, false, &format!("{id}: Prüfung im eigenen Takt"), &|s| s.id() == id)
+    }
+
+    /// Quellen mit eigenem Takt (Kennung, Minuten) nach aktuellen Einstellungen.
+    pub fn own_intervals(&self) -> Vec<(&'static str, i64)> {
+        let settings = self.storage.get_settings();
+        self.sources.iter().filter_map(|s| Some((s.id(), s.own_interval_minutes(&settings)?))).collect()
     }
 
     /// Zusatzprüfung: nur Geräte, deren bester Preis höchstens `percent` Prozent über dem Wunschpreis liegt
@@ -430,20 +477,21 @@ impl Engine {
             .filter(|w| w.enabled && wish_gap(w, &settings).is_some_and(|g| g <= percent / 100.0))
             .collect();
         sort_by_gap(&mut watches, &settings);
-        self.enqueue_all(&watches, false, false, "Zusatzprüfung nahe am Wunschpreis")
+        self.enqueue_all(&watches, false, false, "Zusatzprüfung nahe am Wunschpreis", &|s| s.own_interval_minutes(&settings).is_none())
     }
 
     /// `full`: eine vollständige Prüfung (zählt als „letzter Lauf“); Zusatzprüfungen ändern den Zeitstempel nicht.
-    fn enqueue_all(&self, watches: &[Watch], front: bool, full: bool, what: &str) -> bool {
-        if watches.is_empty() {
+    fn enqueue_all(&self, watches: &[Watch], front: bool, full: bool, what: &str, include: &dyn Fn(&dyn Source) -> bool) -> bool {
+        let settings = self.storage.get_settings();
+        // Quellen unter „ganz aus“ oder ohne Einrichtung (eBay ohne Schlüssel) werden gar nicht erst eingereiht
+        let sources: Vec<&Arc<dyn Source>> = self.sources.iter().filter(|s| settings.source_on(s.id()) && s.ready(&settings) && include(s.as_ref())).collect();
+        if watches.is_empty() || sources.is_empty() {
             return false;
         }
         if full {
             self.storage.update_scheduler(|s| s.last_start = Some(now_iso()));
         }
-        let settings = self.storage.get_settings();
-        // Quellen unter „ganz aus“ werden gar nicht erst eingereiht (keine Warteschlange, keine Protokollzeilen)
-        for source in self.sources.iter().filter(|s| settings.source_on(s.id())) {
+        for source in sources {
             // vorne einreihen in umgekehrter Reihenfolge, damit die Sortierung erhalten bleibt
             let ordered: Vec<&Watch> = if front { watches.iter().rev().collect() } else { watches.iter().collect() };
             for watch in ordered {
@@ -495,6 +543,10 @@ pub fn wish_gap(watch: &Watch, settings: &Settings) -> Option<f64> {
 /// und nicht älter als das Höchstalter der Preise.
 fn current_price(watch: &Watch, settings: &Settings, shop: &str, r: &ShopResult) -> Option<f64> {
     let max_age = settings.price_max_age_hours.max(1) as f64;
+    // Marktplatz-Angebote ohne dauerhafte Speicherung (eBay) zählen nicht für Bestpreis und Wunschpreis-Abstand
+    if shops::get(shop).is_some_and(|s| !s.keeps_offers()) {
+        return None;
+    }
     let on = settings.source_on(shop) && watch.source(shop).enabled;
     let fresh = r.checked_at.is_empty() || crate::util::age_hours(&r.checked_at) <= max_age;
     r.price.filter(|_| on && fresh && r.error.is_none() && r.available)
@@ -550,7 +602,25 @@ impl Scheduler {
         (settings.near_interval_minutes > 0).then(|| base + (settings.near_interval_minutes.clamp(15, MAX_INTERVAL_MINUTES) as f64) * 60.0)
     }
 
+    /// Eigener Takt je Quelle (eBay): unabhängig vom gemeinsamen Zeitplan, Takt wird jedes Mal neu gelesen.
+    fn start_own_intervals(engine: &Arc<Engine>, storage: &Arc<Storage>) {
+        for (id, _) in engine.own_intervals() {
+            let (engine, storage) = (engine.clone(), storage.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(90)).await;
+                loop {
+                    if storage.get_settings().scheduler_enabled {
+                        engine.run_source(id);
+                    }
+                    let minutes = engine.own_intervals().into_iter().find(|(s, _)| *s == id).map_or(30, |(_, m)| m);
+                    tokio::time::sleep(Duration::from_secs(minutes.max(15) as u64 * 60)).await;
+                }
+            });
+        }
+    }
+
     pub fn start(self: &Arc<Self>, engine: Arc<Engine>, storage: Arc<Storage>) {
+        Self::start_own_intervals(&engine, &storage);
         let this = self.clone();
         tokio::spawn(async move {
             let epoch = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
@@ -583,7 +653,7 @@ impl Scheduler {
                 if deadline <= now {
                     last_run = Some(now);
                     if settings.scheduler_enabled {
-                        engine.run_all(None);
+                        engine.run_scheduled();
                     }
                     deadline = Self::set_deadline(&storage, now);
                     // die volle Prüfung deckt die nahen Geräte mit ab
@@ -614,6 +684,29 @@ mod tests {
 
     fn priced(price: Option<f64>) -> ShopResult {
         ShopResult { price, available: price.is_some(), ..Default::default() }
+    }
+
+    #[test]
+    fn marketplace_alarm_is_per_offer() {
+        let w = watch(200.0);
+        let offer = |id: &str, price: f64| ShopResult { offer_id: Some(id.into()), ..priced(Some(price)) };
+        let mut first = offer("A", 180.0);
+        assert!(evaluate(&w, &mut first, None), "neues Angebot");
+        let mut same = offer("A", 180.0);
+        assert!(!evaluate(&w, &mut same, Some(&first)), "dasselbe Angebot nur einmal");
+        let mut other = offer("B", 180.0);
+        assert!(evaluate(&w, &mut other, Some(&same)), "anderes Angebot zum gleichen Preis meldet sich");
+        assert_eq!(other.alerted_offers, ["A", "B"]);
+        // Kein Deal mehr: gemeldete Angebote bleiben gemerkt, dasselbe Angebot kommt nicht doppelt
+        let mut gone = offer("C", 250.0);
+        assert!(!evaluate(&w, &mut gone, Some(&other)));
+        let mut back = offer("A", 180.0);
+        assert!(!evaluate(&w, &mut back, Some(&gone)));
+        // eBay zählt nicht für Bestpreis und Wunschpreis-Abstand
+        let mut with_ebay = watch(200.0);
+        with_ebay.results.insert("ebay".into(), back);
+        with_ebay.sources.insert("ebay".into(), SourceConfig { enabled: true, ..Default::default() });
+        assert!(wish_gap(&with_ebay, &Settings::default()).is_none());
     }
 
     #[test]

@@ -262,6 +262,22 @@
       <legend>Quellen</legend>
       <p class="hint">Ausgeschaltete Quellen werden für kein Gerät mehr abgefragt, die Einstellung beim einzelnen Gerät bleibt erhalten. Sinnvoll z. B. für idealo, solange es automatische Abfragen ablehnt.</p>
       <div id="source-toggles" class="source-toggles"></div>
+      <details class="more" id="ebay-setup">
+        <summary>eBay einrichten</summary>
+        <p class="hint">eBay wird über die offizielle Browse API abgefragt – nur Festpreis-Angebote, ohne Bieten oder Kaufen.
+          Dafür einen <strong>Produktionsschlüssel</strong> im eBay Developers Program anlegen (nicht Sandbox) und hier
+          App-ID (Client ID) und Cert-ID (Client Secret) eintragen. Die Schlüssel bleiben auf deinem Server.</p>
+        <div class="row">
+          <label>App-ID (Client ID)<input name="ebay_client_id" autocomplete="off" spellcheck="false"></label>
+          <label>Cert-ID (Client Secret)<input name="ebay_client_secret" type="password" autocomplete="new-password"></label>
+        </div>
+        <label class="narrow">eBay-Takt (Min.) <span class="muted">(eigener Rhythmus, 15–1440)</span><input name="ebay_interval_minutes" inputmode="numeric"></label>
+        <p class="hint">eBay-Angebote werden nur im Arbeitsspeicher gehalten und nach 6 Stunden ohne neue Abfrage ausgeblendet; sie zählen nicht
+          für Bestpreis und Wunschpreis-Regler. Ein Alarm kommt je neuem Einzelangebot.</p>
+        <button type="button" id="btn-test-ebay">Verbindung testen</button>
+        <button type="button" id="btn-enable-ebay" class="hidden">Bei allen Geräten einschalten</button>
+        <span id="ebay-result" class="muted" role="status"></span>
+      </details>
     </fieldset>
     <fieldset>
       <legend>Abfragetempo &amp; Filialen</legend>
