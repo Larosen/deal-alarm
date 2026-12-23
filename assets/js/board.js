@@ -82,6 +82,8 @@ export function whereShort(shop, r) {
   return t.length > 20 ? t.slice(0, 19) + "…" : t;
 }
 
+const marketplace = (shop) => SOURCES.some((s) => s.id === shop && s.marketplace);
+
 // Zustand einer Zelle: { cls, main, sub, price }
 export function cellState(w, shop) {
   if (!isActive(w, shop)) return { cls: "off", main: "", sub: "" };
@@ -97,16 +99,20 @@ export function cellState(w, shop) {
   if (r.error) return { cls: "warn", main: shortError(r.error), sub: "", queued };
   if (!r.available) {
     const filtered = /passt zu den filtern|keine passt/i.test(r.detail || "");
-    return { cls: "none", main: "–", sub: shop === "mydealz" ? "kein Deal" : filtered ? "gefiltert" : "nicht verfügbar", queued };
+    return { cls: "none", main: "–", sub: shop === "mydealz" ? "kein Deal" : marketplace(shop) ? "kein Angebot" : filtered ? "gefiltert" : "nicht verfügbar", queued };
   }
   // Zuletzt gesperrt: letzter gültiger Preis mit seinem Stand (Prüfbericht B7)
   if (r.blocked) return { cls: "stale", main: fmtNum(r.price), sub: `gesperrt · Stand ${when(r.checked_at)}`, price: r.price, queued };
   return { cls: r.is_deal ? "hit" : "", main: fmtNum(r.price), sub: whereShort(shop, r), price: r.price, queued };
 }
 
+// Marktplatz-Angebote nur aus dem Arbeitsspeicher (eBay): eigener Bereich, zählen nicht für den Bestpreis
+export const VOLATILE = ["ebay"];
+
 export function bestOf(w, shops) {
   let best = null;
   for (const shop of shops) {
+    if (VOLATILE.includes(shop)) continue;
     const r = (w.results || {})[shop];
     if (r && !r.error && r.available && r.price != null && isActive(w, shop) && (!best || r.price < best.price)) best = { shop, price: r.price };
   }
@@ -255,6 +261,12 @@ export function renderCard(w, columns, best, st, acts) {
     priceBox.append(p, el("span", "c-where", whereLong(best.shop, r)));
   } else {
     priceBox.append(el("span", "price none", "kein Preis"));
+  }
+  // eBay als eigener Bereich: günstigstes passendes Festpreis-Angebot (höchstens 6 Std. alt)
+  for (const shop of VOLATILE) {
+    const r = (w.results || {})[shop];
+    if (!isActive(w, shop) || !r || r.error || !r.available || r.price == null) continue;
+    priceBox.append(el("span", `c-market${r.is_deal ? " hit" : ""}`, `${SHOP_LABELS[shop]} ${euro(r.price)}${r.is_deal ? " · unter Wunsch" : ""}`));
   }
 
   // Abstand zum Wunschpreis: eine Leiste, die mit dem Abstand wächst; erreicht = grün und voll

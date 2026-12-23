@@ -133,6 +133,27 @@ pub struct ShopResult {
     /// Letzte Prüfung wurde gesperrt/gedrosselt; Preis und `checked_at` sind vom letzten gültigen Stand (Prüfbericht B7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// Kennung des günstigsten Einzelangebots (eBay-Artikelnummer) – bei Marktplätzen ist jedes Angebot ein Einzelstück
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_id: Option<String>,
+    /// Bereits gemeldete Einzelangebote (höchstens [`ALERTED_OFFERS_MAX`]); ein anderes Angebot meldet sich erneut
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alerted_offers: Vec<String>,
+}
+
+pub const ALERTED_OFFERS_MAX: usize = 50;
+
+impl ShopResult {
+    /// Was von einem Ergebnis ohne dauerhafte Speicherung (eBay) bleibt: nur der Alarmstatus.
+    pub fn alarm_state_only(&self) -> ShopResult {
+        ShopResult {
+            alerted: self.alerted,
+            alert_price: self.alert_price,
+            alerted_offers: self.alerted_offers.clone(),
+            offer_id: self.offer_id.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 impl ShopResult {

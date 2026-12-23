@@ -278,6 +278,10 @@ impl Source for Mydealz {
         ]
     }
 
+    fn is_marketplace(&self) -> bool {
+        true
+    }
+
     fn is_active(&self, watch: &Watch) -> bool {
         let cfg = watch.source("mydealz");
         cfg.enabled && (!cfg.query.trim().is_empty() || watch.name.trim().chars().count() >= 3)

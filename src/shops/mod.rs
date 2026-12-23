@@ -7,6 +7,7 @@
 
 pub mod amazon;
 pub mod common;
+pub mod ebay;
 pub mod euronics;
 pub mod expert;
 pub mod family;
@@ -29,7 +30,7 @@ use std::sync::{Arc, OnceLock};
 pub struct OptionDef {
     pub key: &'static str,
     pub label: &'static str,
-    /// "bool", "number" oder "select"
+    /// "bool", "number", "select" oder "text"
     pub kind: &'static str,
     pub default: Value,
     /// Nur bei "select": (Wert, Beschriftung)
@@ -44,6 +45,9 @@ impl OptionDef {
     pub fn number(key: &'static str, label: &'static str, default: f64) -> Self {
         OptionDef { key, label, kind: "number", default: json!(default), choices: vec![] }
     }
+    pub fn text(key: &'static str, label: &'static str, default: &'static str) -> Self {
+        OptionDef { key, label, kind: "text", default: json!(default), choices: vec![] }
+    }
     pub fn select(key: &'static str, label: &'static str, default: &'static str, choices: Vec<(&'static str, &'static str)>) -> Self {
         OptionDef { key, label, kind: "select", default: json!(default), choices }
     }
@@ -57,6 +61,8 @@ pub struct SourceInfo {
     pub query_label: &'static str,
     pub query_placeholder: &'static str,
     pub default_enabled: bool,
+    /// Marktplatz bzw. Deal-Portal: sucht bei jeder Prüfung neu, keine feste Produktzuordnung (mydealz, eBay)
+    pub marketplace: bool,
     /// Zeigt „Alle Filialpreise“ (Tabelle mit Preisen je Filiale/Angebotsart)
     pub options: Vec<OptionDef>,
 }
@@ -174,8 +180,44 @@ pub trait Source: Send + Sync {
             query_label: self.query_label(),
             query_placeholder: self.query_placeholder(),
             default_enabled: self.default_enabled(),
+            marketplace: self.is_marketplace(),
             options: self.options(),
         }
+    }
+
+    /// Marktplatz/Deal-Portal ohne feste Produktzuordnung (siehe [`SourceInfo::marketplace`]).
+    fn is_marketplace(&self) -> bool {
+        false
+    }
+
+    /// Eingerichtet (z. B. API-Schlüssel vorhanden)? Sonst wird die Quelle gar nicht abgefragt.
+    fn ready(&self, _settings: &Settings) -> bool {
+        true
+    }
+
+    /// Eigener Prüftakt in Minuten statt des gemeinsamen Intervalls (`None` = gemeinsamer Takt).
+    fn own_interval_minutes(&self, _settings: &Settings) -> Option<i64> {
+        None
+    }
+
+    /// Wie lange ein Preis dieser Quelle höchstens gilt (Stunden), zusätzlich zur Preisgültigkeit der Einstellungen.
+    fn max_age_hours(&self) -> Option<f64> {
+        None
+    }
+
+    /// Angebote dieser Quelle dauerhaft speichern (Filialstatus, Verlauf)? eBay: nein, nur im Arbeitsspeicher.
+    fn keeps_offers(&self) -> bool {
+        true
+    }
+
+    /// Verbindungstest für die Einstellungen (`None` = diese Quelle hat keinen).
+    async fn test_connection(&self, _settings: &Settings) -> Option<Result<String, String>> {
+        None
+    }
+
+    /// Angebote einer Quelle mit `keeps_offers() == false` aus dem Arbeitsspeicher (für „Alle Angebote“).
+    fn volatile_state(&self, _watch_id: &str) -> Option<StoreState> {
+        None
     }
 
     /// Soll dieses Gerät bei der Quelle geprüft werden? Ohne eigene Angabe wird über die EAN
@@ -253,6 +295,7 @@ pub fn all() -> &'static [Arc<dyn Source>] {
             Arc::new(mediamarkt::MediaSaturn::saturn()),
             Arc::new(idealo::Idealo::default()),
             Arc::new(mydealz::Mydealz::default()),
+            Arc::new(ebay::Ebay::default()),
         ]
     })
 }

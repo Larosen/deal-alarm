@@ -57,7 +57,7 @@ function buildSourceToggles() {
     const h = sourceHealth(s.id);
     const info = Object.assign(document.createElement("span"), {
       className: `source-health ${h.failed ? (h.ok + h.missing ? "some" : "bad") : h.total ? "good" : ""}`,
-      textContent: off.has(s.id) ? "ganz aus" : healthText(h),
+      textContent: off.has(s.id) ? "ganz aus" : !(state.sources_ready || []).includes(s.id) ? "nicht eingerichtet" : healthText(h),
       title: h.error,
     });
     row.append(label, info);
@@ -265,6 +265,32 @@ export let previewTimer = null;
 for (const name of ["euronics_stores", "euronics_use_directory", "euronics_rate_per_min", "plz"]) {
   settingsForm.elements[name].addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(previewStores, 400); });
 }
+
+$("#btn-test-ebay").addEventListener("click", async () => {
+  const out = $("#ebay-result");
+  out.className = "muted";
+  out.textContent = "Speichere & teste …";
+  try {
+    await api("PUT", "/api/settings", readSettings());
+    const res = await api("POST", "/api/sources/ebay/test");
+    out.className = `test-line ${res.ok ? "ok" : "fail"}`;
+    out.textContent = res.ok ? `${res.info} ✔` : res.info;
+    const off = state.watches.filter((w) => !((w.sources || {}).ebay || {}).enabled).length;
+    $("#btn-enable-ebay").classList.toggle("hidden", !res.ok || !off);
+    if (res.ok && off) $("#btn-enable-ebay").textContent = `Bei allen Geräten einschalten (${off})`;
+    await load();
+  } catch (e) { out.className = "test-line fail"; out.textContent = `Fehler: ${e.message}`; }
+});
+$("#btn-enable-ebay").addEventListener("click", async () => {
+  const out = $("#ebay-result");
+  try {
+    const res = await api("POST", "/api/sources/ebay/enable");
+    out.className = "test-line ok";
+    out.textContent = `eBay bei ${res.changed} Geräten eingeschaltet – die erste Abfrage läuft.`;
+    $("#btn-enable-ebay").classList.add("hidden");
+    await load();
+  } catch (e) { out.className = "test-line fail"; out.textContent = `Fehler: ${e.message}`; }
+});
 
 $("#btn-test-notify").addEventListener("click", async () => {
   const out = $("#test-result");

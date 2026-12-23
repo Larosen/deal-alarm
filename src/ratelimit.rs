@@ -149,6 +149,32 @@ fn retry_after(response: &reqwest::Response) -> Option<f64> {
     response.headers().get("retry-after")?.to_str().ok()?.trim().parse().ok()
 }
 
+/// Beliebige Anfrage unter Kontrolle des Limiters (`build` baut sie je Versuch neu, z. B. mit Token-Header).
+pub async fn send(
+    limiter: &AdaptiveLimiter,
+    build: impl Fn() -> reqwest::RequestBuilder,
+    throttle_status: &[u16],
+    attempts: usize,
+) -> Result<reqwest::Response, RateLimited> {
+    for _ in 0..attempts {
+        limiter.wait().await?;
+        let response = match build().send().await {
+            Ok(r) => r,
+            Err(_) => {
+                limiter.throttled(None);
+                continue;
+            }
+        };
+        if throttle_status.contains(&response.status().as_u16()) {
+            limiter.throttled(retry_after(&response));
+            continue;
+        }
+        limiter.ok();
+        return Ok(response);
+    }
+    Err(RateLimited(format!("{}: keine Antwort nach {attempts} Versuchen", limiter.name)))
+}
+
 /// GET unter Kontrolle des Limiters. Liefert die Antwort oder `RateLimited`.
 pub async fn get(
     client: &reqwest::Client,

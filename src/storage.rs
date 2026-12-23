@@ -53,6 +53,11 @@ pub struct Settings {
     pub matrix_room: String,
     /// Eigener Webhook: JSON an diese Adresse
     pub webhook_url: String,
+    /// eBay Browse API (Produktionsschlüssel aus dem eBay Developers Program)
+    pub ebay_client_id: String,
+    pub ebay_client_secret: String,
+    /// eigener Takt für eBay (Minuten); Einzelangebote sind schnell weg
+    pub ebay_interval_minutes: i64,
     /// Adresse, unter der die Oberfläche erreichbar ist (für „Deal-Alarm öffnen“ im Alarm); leer = kein Knopf
     pub public_url: String,
     pub interval_minutes: i64,
@@ -221,6 +226,9 @@ impl Default for Settings {
             matrix_token: String::new(),
             matrix_room: String::new(),
             webhook_url: String::new(),
+            ebay_client_id: String::new(),
+            ebay_client_secret: String::new(),
+            ebay_interval_minutes: 30,
             public_url: String::new(),
             interval_minutes: 120,
             jitter_minutes: 10,
@@ -336,6 +344,27 @@ pub struct State {
     pub settings: Settings,
     pub watches: Vec<Watch>,
     pub scheduler: SchedulerState,
+}
+
+/// Quellen, deren Angebote nicht dauerhaft gespeichert werden dürfen (eBay-Lizenz: nur Zwischenkopien,
+/// höchstens 6 Stunden). In state.json und in der Sicherung bleibt von ihnen nur der Alarmstatus.
+pub const VOLATILE_SOURCES: &[&str] = &["ebay"];
+
+impl State {
+    /// Kopie ohne Angebotsdaten flüchtiger Quellen (für state.json und die Sicherung).
+    pub fn without_volatile_offers(&self) -> State {
+        let mut out = self.clone();
+        for watch in &mut out.watches {
+            for id in VOLATILE_SOURCES {
+                watch.store_prices.remove(*id);
+                if let Some(r) = watch.results.get_mut(*id) {
+                    *r = r.alarm_state_only();
+                }
+            }
+            watch.history.retain(|h| !VOLATILE_SOURCES.contains(&h.shop.as_str()));
+        }
+        out
+    }
 }
 
 /// Überführt das Format der Python-Version (flache Shop-Felder, `_`-Metadaten im Filialstatus).
@@ -482,7 +511,7 @@ impl Storage {
         }
         let tmp = self.path.with_extension("json.tmp");
         // kompakt statt eingerückt: die Datei ist mit allen Filialpreisen schnell einige MB groß
-        let text = serde_json::to_string(state).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string(&state.without_volatile_offers()).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
     }
@@ -786,6 +815,25 @@ mod tests {
         assert_eq!(again.source("amazon").query, "B0TEST1234");
         assert!(reloaded.delete_watch(&watch.id));
         assert!(!reloaded.delete_watch(&watch.id));
+    }
+
+    #[test]
+    fn ebay_offers_never_reach_the_state_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        let watch = storage.add_watch(Watch { name: "SSD".into(), ..Default::default() });
+        let result = ShopResult { title: "Erfundenes Angebot".into(), url: "https://www.ebay.de/itm/1".into(), price: Some(99.0),
+            alerted: true, alert_price: Some(99.0), offer_id: Some("1".into()), alerted_offers: vec!["1".into()], ..Default::default() };
+        let mut state = crate::model::StoreState::default();
+        state.stores.insert("ebay_1".into(), Default::default());
+        storage.save_result(&watch.id, "ebay", result, Some(HistoryEntry { time: "t".into(), shop: "ebay".into(), price: 99.0 }), Some(state));
+        storage.flush();
+        let text = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
+        assert!(!text.contains("Erfundenes Angebot") && !text.contains("ebay.de/itm") && !text.contains("ebay_1"), "{text}");
+        let reloaded = Storage::open(dir.path()).unwrap().get_watch(&watch.id).unwrap();
+        let r = &reloaded.results["ebay"];
+        assert_eq!((r.price, r.alerted, r.alerted_offers.clone()), (None, true, vec!["1".to_string()]), "nur der Alarmstatus bleibt");
+        assert!(reloaded.history.is_empty());
     }
 
     #[test]
